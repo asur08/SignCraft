@@ -1,0 +1,88 @@
+import re
+
+from flask import Blueprint, current_app, g, session
+from sqlalchemy import select
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from ..db import db, system_scope
+from ..errors import AppError
+from ..models import Tenant, User
+from .common import body, limiter, ok, text
+
+bp = Blueprint("auth", __name__)
+# Compare against a real hash when the email is unknown, so timing does not reveal accounts.
+DUMMY_HASH = generate_password_hash("not-a-real-password")
+
+
+@bp.get("/health")
+def health():
+    return ok({"status": "up"})
+
+
+def me_json(user, tenant):
+    cfg = current_app.config["SC"]
+    return {"user": {"id": str(user.id), "name": user.name, "email": user.email, "role": user.role},
+            "tenant": {"id": str(tenant.id), "name": tenant.name, "slug": tenant.slug, "color": tenant.primary_color,
+                       "plan": tenant.subscription_plan},
+            "sandbox": cfg.is_sandbox and not cfg.is_prod}
+
+
+def _start(user):
+    session.clear()
+    session.permanent = True
+    session["uid"] = str(user.id)
+
+
+@bp.post("/auth/login")
+@limiter.limit("10/minute")
+def login():
+    data = body()
+    with system_scope():
+        row = db.execute(select(User, Tenant).join(Tenant, Tenant.id == User.tenant_id).where(
+            User.email == text(data, "email", 200).lower())).first()
+    valid = check_password_hash(row[0].password_hash if row else DUMMY_HASH, str(data.get("password", ""))[:200])
+    if not row or not valid or not row[1].is_active:
+        raise AppError("Email or password is wrong.", 401, "BAD_LOGIN")
+    _start(row[0])
+    return ok(me_json(*row))
+
+
+@bp.post("/auth/signup")
+@limiter.limit("5/hour")
+def signup():
+    """Self-serve onboarding: a new agency and its owner."""
+    data = body()
+    name = text(data, "business", 160, "Enter your business name.")
+    email = text(data, "email", 200, "Enter your email.").lower()
+    password = str(data.get("password", ""))
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise AppError("Enter a valid email.")
+    if not 10 <= len(password) <= 200:
+        raise AppError("Use a password of at least 10 characters.")
+    stem = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "studio"
+    with system_scope():
+        if db.scalar(select(User.id).where(User.email == email)):
+            raise AppError("An account with this email already exists.", 409, "EXISTS")
+        taken = set(db.scalars(select(Tenant.slug).where(Tenant.slug.like(f"{stem}%"))))
+        slug = next(s for s in (stem, *(f"{stem}-{i}" for i in range(2, 9999))) if s not in taken)
+        tenant = Tenant(name=name, slug=slug, owner_name=text(data, "owner", 120), email=email,
+                        phone=text(data, "phone", 20))
+        db.add(tenant)
+        db.flush()
+        user = User(tenant_id=tenant.id, name=tenant.owner_name or name, email=email, role="owner",
+                    password_hash=generate_password_hash(password))
+        db.add(user)
+        db.commit()
+    _start(user)
+    return ok(me_json(user, tenant), 201)
+
+
+@bp.post("/auth/logout")
+def logout():
+    session.clear()
+    return ok()
+
+
+@bp.get("/auth/me")
+def me():
+    return ok(me_json(g.user, g.tenant))

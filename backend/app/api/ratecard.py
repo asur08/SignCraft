@@ -1,0 +1,104 @@
+from flask import Blueprint
+from sqlalchemy import select
+
+from ..db import db
+from ..engines import pricing
+from ..errors import AppError
+from ..models import CATEGORIES, PRICING_TYPES, RateCardItem
+from ..services.jobs import find
+from .common import body, ok, roles, text
+
+bp = Blueprint("ratecard", __name__)
+GST_RATES = ("0", "5", "12", "18")
+
+
+def item_json(i):
+    return {"id": str(i.id), "category": i.category, "name": i.name, "pricing_type": i.pricing_type,
+            "base_rate": i.base_rate, "min_units": i.min_chargeable_units, "multiplier": i.material_multiplier,
+            "setup_fee": i.setup_fee, "tiers": i.tier_json, "addons": i.addons_json, "gst_percent": i.gst_percent,
+            "is_active": i.is_active}
+
+
+def _tiers(kind: str, raw) -> dict:
+    if not isinstance(raw, dict):
+        raise AppError("Price slabs are not valid.")
+    if kind == "tiered_unit":
+        if not raw:
+            raise AppError("Add at least one size with a slab.")
+        return {str(size)[:40]: _slabs(size, slabs) for size, slabs in raw.items()}
+    if kind == "sheet_laser":
+        rates = raw.get("thickness_rates")
+        if not isinstance(rates, dict) or not rates:
+            raise AppError("Add at least one thickness.")
+        return {"thickness_rates": {str(k)[:20]: str(pricing.num(v, f"Rate for {k}")) for k, v in rates.items()}}
+    return {}
+
+
+def _slabs(size, slabs) -> list[dict]:
+    """Slabs must start at 1 and meet with no gap or overlap; only the last may be open-ended."""
+    if not isinstance(slabs, list) or not slabs or not all(isinstance(s, dict) for s in slabs):
+        raise AppError(f"{size}: add at least one slab.")
+    out = sorted(({"min": pricing.quantity(s.get("min")),
+                   "max": pricing.quantity(s["max"]) if s.get("max") not in (None, "") else None,
+                   "rate": str(pricing.num(s.get("rate"), "Rate"))} for s in slabs), key=lambda s: s["min"])
+    expected = 1
+    for i, s in enumerate(out):
+        is_last = i == len(out) - 1
+        if s["min"] != expected or (s["max"] is None and not is_last) or (s["max"] is not None and s["max"] < s["min"]):
+            raise AppError(f"{size}: slabs must run from 1 upward with no gaps or overlaps.")
+        expected = (s["max"] or 0) + 1
+    return out
+
+
+def _addons(raw) -> list[dict]:
+    if not isinstance(raw, list) or not all(isinstance(a, dict) for a in raw):
+        raise AppError("Add-ons are not valid.")
+    out = []
+    for a in raw:
+        if a.get("per", "piece") not in ("sqft", "piece", "job"):
+            raise AppError("Add-on must be charged per sq.ft, piece or job.")
+        out.append({"name": text(a, "name", 60, "Name each add-on."), "per": a.get("per", "piece"),
+                    "rate": str(pricing.num(a.get("rate"), "Add-on rate"))})
+    return out
+
+
+def _apply(item: RateCardItem, d: dict) -> None:
+    item.name = text(d, "name", 160, "Enter a name.")
+    item.category, item.pricing_type = d.get("category"), d.get("pricing_type")
+    if item.category not in CATEGORIES or item.pricing_type not in PRICING_TYPES:
+        raise AppError("Choose a category and pricing type.")
+    gst = pricing.num(d.get("gst_percent", 18), "GST")
+    if str(gst.normalize().to_integral_value()) not in GST_RATES or gst != gst.to_integral_value():
+        raise AppError("GST must be 0, 5, 12 or 18.")
+    item.gst_percent = gst
+    item.base_rate = pricing.num(d.get("base_rate") or 0, "Rate")
+    item.min_chargeable_units = pricing.num(d.get("min_units") or 0, "Minimum")
+    item.material_multiplier = pricing.num(d.get("multiplier") or 1, "Multiplier", strict=True)
+    item.setup_fee = pricing.num(d.get("setup_fee") or 0, "Setup fee")
+    item.tier_json = _tiers(item.pricing_type, d.get("tiers") or {})
+    item.addons_json = _addons(d.get("addons") or [])
+    item.is_active = bool(d.get("is_active", True))
+
+
+@bp.get("/rate-card")
+def list_items():
+    return ok([item_json(i) for i in db.scalars(select(RateCardItem).order_by(RateCardItem.category, RateCardItem.name))])
+
+
+@bp.post("/rate-card")
+@roles()
+def create():
+    item = RateCardItem()
+    _apply(item, body())
+    db.add(item)
+    db.commit()
+    return ok(item_json(item), 201)
+
+
+@bp.put("/rate-card/<item_id>")
+@roles()
+def update(item_id):
+    item = find(RateCardItem, item_id, "Item")
+    _apply(item, body())
+    db.commit()
+    return ok(item_json(item))

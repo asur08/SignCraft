@@ -1,0 +1,110 @@
+from flask import Blueprint
+from sqlalchemy import func, select
+
+from ..db import db
+from ..engines import pricing
+from ..errors import AppError
+from ..models import Customer, Quote, RateCardItem, WhatsAppMessage, WhatsAppSession
+from ..services import documents, intake, nlp, whatsapp
+from ..services import jobs as svc
+from .common import body, iso, job_json, ok, payment_json, quote_json, roles, text
+
+bp = Blueprint("quotes", __name__)
+
+
+def _price(d: dict) -> list[dict]:
+    specs = d.get("lines")
+    if not isinstance(specs, list) or not 1 <= len(specs) <= 30 or not all(isinstance(s, dict) for s in specs):
+        raise AppError("Add at least one item.")
+    charge_gst, lines = bool(whatsapp.current_tenant().gstin), []
+    for s in specs:
+        item = svc.find(RateCardItem, s.get("item_id"), "Rate card item")
+        if not item.is_active:
+            raise AppError(f"{item.name} is switched off in the rate card.")
+        lines.append(pricing.price_line(item, s, charge_gst))
+    return lines
+
+
+@bp.post("/quotes/calculate")
+def calculate():
+    return ok(pricing.price_quote(_price(body())))
+
+
+@bp.post("/quotes")
+@roles("counter_staff", "designer")
+def create():
+    d = body()
+    lines = _price(d)
+    if any(l["requires_site_visit"] for l in lines):
+        raise AppError("This item needs a site visit before it can be quoted.")
+    customer = svc.get_or_create_customer(text(d, "customer_name", 160, "Enter the customer's name."),
+                                          text(d, "phone", 30, "Enter a WhatsApp number."))
+    quote = intake.make_quote(customer, lines, "counter")
+    if d.get("send"):
+        _send(quote, customer)
+    db.commit()
+    return ok(quote_json(quote, customer), 201)
+
+
+def _send(quote, customer):
+    quote.status = "sent"
+    whatsapp.send(customer.phone_whatsapp, f"Hi {customer.name}, your estimate {quote.quote_number} is "
+                  f"{documents.inr(quote.total_amount)} including GST.", document=quote.pdf_url,
+                  filename=f"{quote.quote_number}.pdf", template="estimate_ready",
+                  params=[customer.name, quote.quote_number, documents.inr(quote.total_amount)])
+
+
+@bp.get("/quotes")
+def list_quotes():
+    rows = db.execute(select(Quote, Customer).join(Customer, Customer.id == Quote.customer_id)
+                      .order_by(Quote.created_at.desc()).limit(100))
+    return ok([quote_json(q, c) for q, c in rows])
+
+
+@bp.post("/quotes/<quote_id>/convert")
+@roles("counter_staff")
+def convert(quote_id):
+    job, link = svc.convert_quote(svc.find(Quote, quote_id, "Quote"), advance=bool(body().get("advance", True)))
+    customer = svc.find(Customer, job.customer_id, "Customer")
+    if link:
+        whatsapp.send(customer.phone_whatsapp, f"Order {job.job_number} confirmed. Pay the 50% advance of "
+                      f"{documents.inr(link.amount)}: {link.link_url}", template="advance_due",
+                      params=[job.job_number, documents.inr(link.amount), link.link_url])
+    db.commit()
+    return ok({"job": job_json(job, customer), "payment": payment_json(link) if link else None}, 201)
+
+
+@bp.get("/inbox")
+def inbox():
+    sessions = db.scalars(select(WhatsAppSession).order_by(WhatsAppSession.last_message_at.desc()).limit(100))
+    return ok([{"phone": s.customer_phone, "name": s.customer_name, "state": s.current_state,
+                "last_at": iso(s.last_message_at)} for s in sessions])
+
+
+@bp.get("/inbox/<phone>")
+def thread(phone):
+    rows = list(db.scalars(select(WhatsAppMessage).where(WhatsAppMessage.customer_phone == phone)
+                           .order_by(WhatsAppMessage.created_at.desc()).limit(200)))
+    return ok([{"id": str(m.id), "direction": m.direction, "kind": m.kind, "body": m.body, "status": m.status,
+                "buttons": m.payload_json.get("buttons", []), "at": iso(m.created_at),
+                "document": f"/api/files/{m.payload_json['document']}" if m.payload_json.get("document") else "",
+                "filename": m.payload_json.get("filename", "")} for m in reversed(rows)])
+
+
+@bp.post("/inbox/<phone>/reply")
+@roles("counter_staff", "designer")
+def reply(phone):
+    e164 = nlp.normalize_phone(phone)
+    session = db.scalar(select(WhatsAppSession).where(WhatsAppSession.customer_phone == e164))
+    if session is None:
+        raise AppError("Conversation not found", 404, "NOT_FOUND")
+    session.current_state = "human"  # a staff reply takes the chat from the bot
+    whatsapp.send(e164, text(body(), "text", 4000, "Type a message."))
+    db.commit()
+    return ok()
+
+
+@bp.get("/stats")
+def stats():
+    unread = db.scalar(select(func.count(WhatsAppSession.id)).where(WhatsAppSession.current_state == "human"))
+    return ok({"needs_human": unread})

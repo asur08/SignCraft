@@ -1,0 +1,11 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: signcraft
+      POSTGRES_DB: signcraft
+      POSTGRES_HOST_AUTH_METHOD: trust # dev only; port is bound to loopback
+    ports: ["127.0.0.1:54329:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+volumes:
+  pgdata:

@@ -1,0 +1,135 @@
+"""Rate-card math. Pure functions, Decimal in and out."""
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from ..errors import AppError
+
+CENT = Decimal("0.01")
+FEET_PER_UNIT = {
+    "feet": Decimal(1), "inches": Decimal(1) / 12,
+    "cm": Decimal(1) / Decimal("30.48"), "mm": Decimal(1) / Decimal("304.8"),
+}
+MAX_VALUE = Decimal(1_000_000)
+MAX_DISCRETE_QTY = 100_000
+
+
+def money(value) -> Decimal:
+    return Decimal(value).quantize(CENT, ROUND_HALF_UP)
+
+
+def num(value, label: str, *, minimum=Decimal(0), strict=False) -> Decimal:
+    try:
+        d = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        raise AppError(f"{label} must be a number")
+    if not d.is_finite() or d > MAX_VALUE or d < minimum or (strict and d == minimum):
+        raise AppError(f"{label} must be {'more than' if strict else 'at least'} {minimum}")
+    return d
+
+
+def quantity(value) -> int:
+    d = num(value, "Quantity", strict=True)
+    if d != d.to_integral_value() or d > MAX_DISCRETE_QTY:
+        raise AppError("Quantity must be a whole number")
+    return int(d)
+
+
+def square_feet(width, height, unit: str) -> Decimal:
+    if unit not in FEET_PER_UNIT:
+        raise AppError(f"Unit must be one of {', '.join(FEET_PER_UNIT)}")
+    f = FEET_PER_UNIT[unit]
+    return num(width, "Width", strict=True) * f * num(height, "Height", strict=True) * f
+
+
+def _addon_lines(item, names, sqft: Decimal, qty: int) -> list[dict]:
+    """Add-on `per`: sqft, piece, or job (one flat charge)."""
+    catalog = {a["name"]: a for a in item.addons_json or []}
+    unknown = [n for n in names if n not in catalog]
+    if unknown:
+        raise AppError(f"Unknown add-on: {', '.join(unknown)}")
+    factor = {"sqft": sqft, "piece": Decimal(qty), "job": Decimal(1)}
+    return [
+        {"name": n, "amount": money(Decimal(str(catalog[n]["rate"])) * factor[catalog[n].get("per", "piece")])}
+        for n in dict.fromkeys(names)
+    ]
+
+
+def _per_sqft(item, spec, qty):
+    each = square_feet(spec.get("width"), spec.get("height"), spec.get("unit", "feet"))
+    actual = each * qty
+    charged = max(actual, Decimal(item.min_chargeable_units or 0))  # minimum applies to the whole line
+    rate = Decimal(item.base_rate) * Decimal(item.material_multiplier or 1)
+    detail = f"{spec['width']} × {spec['height']} {spec.get('unit', 'feet')} × {qty} = {money(charged)} sq.ft @ ₹{money(rate)}"
+    if charged > actual:
+        detail += f" (minimum {money(charged)} sq.ft)"
+    return charged * rate, charged, detail
+
+
+def _tiered(item, spec, qty):
+    tiers_by_size = item.tier_json or {}
+    size = spec.get("size") or next(iter(tiers_by_size), None)
+    tiers = tiers_by_size.get(size)
+    if not tiers:
+        raise AppError(f"Choose a size: {', '.join(tiers_by_size) or 'none set up'}")
+    for t in sorted(tiers, key=lambda t: t["min"]):
+        if qty >= t["min"] and (t.get("max") is None or qty <= t["max"]):
+            rate = Decimal(str(t["rate"]))
+            return rate * qty, Decimal(0), f"{qty} pcs {size} @ ₹{money(rate)}"
+    raise AppError(f"No price slab covers {qty} pieces")
+
+
+def _sheet_laser(item, spec, qty):
+    cfg = item.tier_json or {}
+    sheets_by_thickness = cfg.get("thickness_rates", {})
+    thickness = spec.get("thickness") or next(iter(sheets_by_thickness), None)
+    if thickness not in sheets_by_thickness:
+        raise AppError(f"Choose a thickness: {', '.join(sheets_by_thickness)}")
+    sheets = num(spec.get("sheets", 1), "Sheets", strict=True)
+    minutes = num(spec.get("minutes", 0), "Laser minutes")
+    sheet_rate = Decimal(str(sheets_by_thickness[thickness]))
+    minute_rate = Decimal(item.base_rate)
+    amount = (sheets * sheet_rate + minutes * minute_rate) * qty
+    return amount, Decimal(0), f"{sheets} sheet(s) {thickness} @ ₹{money(sheet_rate)} + {minutes} min @ ₹{money(minute_rate)}, × {qty}"
+
+
+CALCULATORS = {"per_sqft": _per_sqft, "tiered_unit": _tiered, "sheet_laser": _sheet_laser}
+
+
+def price_line(item, spec: dict, charge_gst: bool = True) -> dict:
+    """Price one line. custom_quote items return requires_site_visit with no amounts."""
+    qty = quantity(spec.get("quantity", 1))
+    percent = Decimal(item.gst_percent) if charge_gst else Decimal(0)  # no GSTIN, no GST
+    base = {"item_id": str(item.id), "name": item.name, "category": item.category, "quantity": qty,
+            "gst_percent": percent}
+    if item.pricing_type == "custom_quote":
+        zero = Decimal("0.00")
+        return {**base, "requires_site_visit": True, "detail": "Site visit needed before pricing", "addons": [],
+                "setup_fee": zero, "taxable": zero, "gst": zero, "total": zero}
+    amount, sqft, detail = CALCULATORS[item.pricing_type](item, spec, qty)
+    addons = _addon_lines(item, spec.get("addons") or [], sqft, qty)
+    setup = money(item.setup_fee or 0) if spec.get("include_setup", True) else Decimal("0.00")
+    taxable = money(amount) + sum((a["amount"] for a in addons), Decimal(0)) + setup
+    gst = money(taxable * percent / 100)
+    return {**base, "requires_site_visit": False, "detail": detail, "addons": addons, "setup_fee": setup,
+            "taxable": taxable, "gst": gst, "total": taxable + gst}
+
+
+def price_quote(lines: list[dict]) -> dict:
+    subtotal = sum((l["taxable"] for l in lines), Decimal("0.00"))
+    gst = sum((l["gst"] for l in lines), Decimal("0.00"))
+    return {"lines": lines, "subtotal": subtotal, "gst_amount": gst, "total_amount": subtotal + gst,
+            "requires_site_visit": any(l["requires_site_visit"] for l in lines)}
+
+
+def gst_from_inclusive(total: Decimal, percent: Decimal) -> Decimal:
+    return money(total - total * 100 / (100 + percent))
+
+
+def to_json(value):
+    """Decimals become strings so money never passes through a float."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: to_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [to_json(v) for v in value]
+    return value

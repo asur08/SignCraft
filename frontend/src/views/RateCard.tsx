@@ -1,0 +1,60 @@
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
+import { api, CATEGORIES, inr, type RateItem } from '../lib/api'
+import { Dialog, Field, formObject, Select, State, useAction } from '../components/ui'
+import { useMe } from '../components/Shell'
+
+const TYPES = { per_sqft: 'Per sq.ft', tiered_unit: 'Quantity slabs', sheet_laser: 'Sheet and laser time', custom_quote: 'Site visit first' }
+type Slab = { min: string; max: string; rate: string }
+
+const summary = (i: RateItem) => i.pricing_type === 'per_sqft' ? `${inr(Number(i.base_rate) * Number(i.multiplier))}/sq.ft, minimum ${Number(i.min_units)} sq.ft`
+  : i.pricing_type === 'tiered_unit' ? Object.entries(i.tiers as Record<string, any[]>).map(([s, t]) => `${s}: ${t.map(x => `${x.min}${x.max ? '–' + x.max : '+'} ${inr(x.rate)}`).join(', ')}`).join('\n')
+  : i.pricing_type === 'sheet_laser' ? `${Object.entries(i.tiers.thickness_rates).map(([k, v]) => `${k} ${inr(v as string)}`).join(', ')} per sheet, ${inr(i.base_rate)}/min` : 'Priced after a visit'
+
+export default function RateCard() {
+  const q = useQuery({ queryKey: ['rates'], queryFn: () => api<RateItem[]>('/rate-card') }), me = useMe()
+  const [edit, setEdit] = useState<Partial<RateItem> | null>(null), owner = me.user.role === 'owner'
+  return <div className="p-3 md:p-5"><header className="mb-4 flex items-center justify-between"><h1>Rate card and add-ons</h1>{owner && <button className="btn btn-main" onClick={() => setEdit({})}><Plus size={18} />Add item</button>}</header>
+    <State q={q}><div className="panel overflow-x-auto">{!q.data?.length && <p>No rates yet. Add your first item so the bot and counter can quote.</p>}
+      <table className="w-full min-w-2xl text-left"><tbody>{Object.entries(CATEGORIES).map(([c, label]) => { const rows = q.data?.filter(i => i.category === c) ?? []; return rows.length === 0 ? null : [
+        <tr key={c}><th colSpan={5} className="pt-5 pb-1 text-base">{label}</th></tr>,
+        ...rows.map(i => <tr key={i.id} className={`border-t border-rule align-top ${i.is_active ? '' : 'text-quiet'}`}><td className="p-2 font-semibold">{i.name}{!i.is_active && ' (off)'}</td><td className="p-2 whitespace-pre-line">{summary(i)}</td>
+          <td className="p-2">{i.addons.map(a => a.name.replace(/_/g, ' ')).join(', ')}</td><td className="p-2">{Number(i.gst_percent)}% GST</td><td className="p-2 text-right">{owner && <button className="btn" onClick={() => setEdit(i)}>Edit</button>}</td></tr>)] })}</tbody></table></div></State>
+    {edit && <Editor item={edit} onClose={() => setEdit(null)} />}</div>
+}
+
+function Editor({ item, onClose }: { item: Partial<RateItem>; onClose: () => void }) {
+  const [type, setType] = useState(item.pricing_type ?? 'per_sqft'), { run, busy } = useAction()
+  const [sizes, setSizes] = useState<{ size: string; slabs: Slab[] }[]>(() => item.pricing_type === 'tiered_unit'
+    ? Object.entries(item.tiers as Record<string, any[]>).map(([size, t]) => ({ size, slabs: t.map(s => ({ min: String(s.min), max: s.max ? String(s.max) : '', rate: String(s.rate) })) }))
+    : [{ size: 'Standard', slabs: [{ min: '1', max: '', rate: '' }] }])
+  const [thick, setThick] = useState<[string, string][]>(() => item.pricing_type === 'sheet_laser' ? Object.entries(item.tiers.thickness_rates) as [string, string][] : [['3mm', '']])
+  const [addons, setAddons] = useState(item.addons ?? [])
+  const at = <T,>(l: T[], i: number, p: Partial<T>) => l.map((x, k) => k === i ? { ...x, ...p } : x)
+  const save = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const d = formObject(e.currentTarget)
+    const tiers = type === 'tiered_unit' ? Object.fromEntries(sizes.map(s => [s.size, s.slabs])) : type === 'sheet_laser' ? { thickness_rates: Object.fromEntries(thick) } : {}
+    if (await run(() => api(item.id ? `/rate-card/${item.id}` : '/rate-card', { method: item.id ? 'PUT' : 'POST', json: { ...d, tiers, addons, is_active: d.is_active === 'on' } }), 'Rate saved')) onClose()
+  }
+  const mini = 'field min-w-0'
+  return <Dialog title={item.id ? 'Edit rate' : 'Add rate'} onClose={onClose}><form onSubmit={save} className="grid gap-4 sm:grid-cols-2">
+    <Field label="Name" className="sm:col-span-2"><input className="field" name="name" defaultValue={item.name} required /></Field>
+    <Field label="Category"><Select name="category" options={CATEGORIES} defaultValue={item.category} /></Field><Field label="Priced by"><Select name="pricing_type" options={TYPES} value={type} onChange={e => setType(e.target.value)} /></Field>
+    {type === 'per_sqft' && <><Num n="base_rate" l="Rate per sq.ft" v={item.base_rate} /><Num n="min_units" l="Minimum sq.ft" v={item.min_units} /><Num n="multiplier" l="Material multiplier" v={item.multiplier ?? '1'} /></>}
+    {type === 'sheet_laser' && <><Num n="base_rate" l="Rate per laser minute" v={item.base_rate} /><fieldset className="grid gap-2 sm:col-span-2"><legend className="font-semibold">Sheet rates</legend>
+      {thick.map(([k, v], i) => <div key={i} className="flex gap-2"><input aria-label="Thickness" className={mini} value={k} onChange={e => setThick(thick.map((t, x) => x === i ? [e.target.value, t[1]] : t))} /><input aria-label="Rate" type="number" className={mini} value={v} onChange={e => setThick(thick.map((t, x) => x === i ? [t[0], e.target.value] : t))} /></div>)}
+      <button type="button" className="btn" onClick={() => setThick([...thick, ['', '']])}>Add thickness</button></fieldset></>}
+    {type === 'tiered_unit' && <div className="grid gap-4 sm:col-span-2">{sizes.map((s, i) => <fieldset key={i} className="grid gap-2 rounded-md border border-rule p-3"><input aria-label="Size" className={mini} value={s.size} onChange={e => setSizes(at(sizes, i, { size: e.target.value }))} />
+      {s.slabs.map((b, j) => <div key={j} className="flex gap-2">{(['min', 'max', 'rate'] as const).map(k => <input key={k} aria-label={{ min: 'From', max: 'To', rate: 'Rate' }[k]} placeholder={{ min: 'From', max: 'To (blank = any)', rate: '₹ each' }[k]} type="number" step="any" className={mini} value={b[k]} onChange={e => setSizes(at(sizes, i, { slabs: at(s.slabs, j, { [k]: e.target.value }) }))} />)}</div>)}
+      <button type="button" className="btn" onClick={() => setSizes(at(sizes, i, { slabs: [...s.slabs, { min: '', max: '', rate: '' }] }))}>Add slab</button></fieldset>)}
+      <button type="button" className="btn" onClick={() => setSizes([...sizes, { size: '', slabs: [{ min: '1', max: '', rate: '' }] }])}>Add size</button></div>}
+    <Num n="setup_fee" l="Design / setup fee" v={item.setup_fee} /><Field label="GST"><Select name="gst_percent" options={{ 0: '0%', 5: '5%', 12: '12%', 18: '18%' }} defaultValue={String(Number(item.gst_percent ?? 18))} /></Field>
+    <fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-1 font-semibold">Add-ons</legend>{addons.map((a, i) => <div key={i} className="flex gap-2"><input aria-label="Add-on name" className={mini} value={a.name} onChange={e => setAddons(at(addons, i, { name: e.target.value }))} /><input aria-label="Add-on rate" type="number" step="any" className={mini} value={a.rate} onChange={e => setAddons(at(addons, i, { rate: e.target.value }))} />
+      <Select aria-label="Charged per" options={{ piece: 'per piece', sqft: 'per sq.ft', job: 'per job' }} value={a.per} onChange={e => setAddons(at(addons, i, { per: e.target.value }))} /><button type="button" className="btn" onClick={() => setAddons(addons.filter((_, k) => k !== i))}>Remove</button></div>)}
+      <button type="button" className="btn" onClick={() => setAddons([...addons, { name: '', rate: '', per: 'piece' }])}>Add add-on</button></fieldset>
+    <label className="flex items-center gap-3"><input type="checkbox" name="is_active" className="size-5" defaultChecked={item.is_active ?? true} />Offer this item</label><button className="btn btn-main" disabled={busy}>Save rate</button>
+  </form></Dialog>
+}
+const Num = ({ n, l, v }: { n: string; l: string; v?: string }) => <Field label={l}><input className="field" type="number" min={0} step="any" name={n} defaultValue={v ?? '0'} /></Field>

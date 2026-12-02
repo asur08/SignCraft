@@ -1,0 +1,107 @@
+"""Shared request helpers and serializers."""
+from functools import wraps
+
+from flask import g, jsonify, request
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+
+from ..engines.pricing import to_json
+from ..errors import AppError
+from ..services import jobs as job_service
+from ..services import storage
+
+limiter = Limiter(get_remote_address, storage_uri="memory://")  # ponytail: per-process; use Redis with many workers
+
+
+def ok(data=None, status=200):
+    return jsonify(success=True, data=to_json(data)), status
+
+
+def body() -> dict:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise AppError("Send a JSON object.")
+    return data
+
+
+def text(data: dict, key: str, limit: int, required: str = "") -> str:
+    value = data.get(key)
+    value = "" if value is None else str(value).strip()
+    if required and not value:
+        raise AppError(required)
+    if len(value) > limit:
+        raise AppError(f"{key.replace('_', ' ').capitalize()} is too long.")
+    return value
+
+
+def roles(*allowed):
+    """Owner is always allowed."""
+    def wrap(fn):
+        @wraps(fn)
+        def inner(*a, **k):
+            if g.user.role not in ("owner", *allowed):
+                raise AppError("Your role cannot do this.", 403, "FORBIDDEN")
+            return fn(*a, **k)
+        return inner
+    return wrap
+
+
+MAGIC = {"pdf": (b"%PDF",), "png": (b"\x89PNG",), "jpg": (b"\xff\xd8\xff",), "jpeg": (b"\xff\xd8\xff",),
+         "xlsx": (b"PK\x03\x04",), "webp": (b"RIFF",), "webm": (b"\x1a\x45\xdf\xa3",), "ogg": (b"OggS",),
+         "m4a": (), "mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3"), "svg": (), "csv": ()}
+
+
+def upload(field: str, allowed: tuple[str, ...], required=True) -> tuple[bytes, str] | None:
+    f = request.files.get(field)
+    if f is None or not f.filename:
+        if required:
+            raise AppError("Choose a file first.")
+        return None
+    ext = storage.ext_of(f.filename)
+    data = f.read()
+    if ext not in allowed:
+        raise AppError(f"Use one of these file types: {', '.join(allowed)}.")
+    if not data or (MAGIC[ext] and not data.startswith(MAGIC[ext])):
+        raise AppError("The file does not match its type or is empty.")
+    return data, f.filename
+
+
+def iso(d):
+    return d.isoformat() if d else None
+
+
+def file_url(key: str) -> str:
+    return f"/api/files/{key}" if key else ""
+
+
+def customer_json(c):
+    return {"id": str(c.id), "name": c.name, "company_name": c.company_name, "phone": c.phone_whatsapp,
+            "email": c.email, "gstin": c.gstin, "total_orders": c.total_orders, "total_spend": c.total_spend}
+
+
+def artwork_json(a):
+    return {"id": str(a.id), "version": a.version_number, "status": a.approval_status, "is_bulk": a.is_bulk_merge,
+            "rows": a.bulk_row_count, "proof_link": job_service.proof_url(a), "proof_pdf": file_url(a.proof_watermarked_url),
+            "pages": len(a.proof_pages_json), "thumb": file_url(a.proof_pages_json[0]) if a.proof_pages_json else "",
+            "source": file_url(a.source_file_url), "print_pdf": file_url(a.print_ready_pdf_url),
+            "print_svg": file_url(a.print_ready_svg_url), "approved_at": iso(a.approved_at),
+            "feedback": a.client_feedback, "attachment": file_url(a.feedback_attachment_url), "hash": a.artwork_hash}
+
+
+def job_json(j, customer, art=None):
+    return {"id": str(j.id), "number": j.job_number, "title": j.title, "category": j.category, "machine": j.machine_tag,
+            "specs": j.specifications_text, "quantity": j.quantity, "status": j.status, "due_at": iso(j.due_at),
+            "total": j.total_amount, "paid": j.amount_paid, "balance": j.balance_due, "payment_status": j.payment_status,
+            "on_credit": j.on_credit, "invoice_number": j.invoice_number, "invoice": file_url(j.invoice_pdf_url),
+            "customer": customer_json(customer), "artwork": artwork_json(art) if art else None}
+
+
+def payment_json(p):
+    return {"id": str(p.id), "amount": p.amount, "type": p.payment_type, "mode": p.payment_mode, "status": p.status,
+            "link_id": p.razorpay_payment_link_id, "link": p.link_url, "paid_at": iso(p.paid_at)}
+
+
+def quote_json(q, customer):
+    return {"id": str(q.id), "number": q.quote_number, "lines": q.line_items_json, "subtotal": q.subtotal,
+            "gst": q.gst_amount, "total": q.total_amount, "pdf": file_url(q.pdf_url), "status": q.status,
+            "source": q.source, "created_at": iso(q.created_at), "customer": customer_json(customer)}

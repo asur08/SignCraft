@@ -1,0 +1,6 @@
+node_modules/
+.venv/
+.pgdata/
+storage/
+frontend/dist/
+docs/screenshots/

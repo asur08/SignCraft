@@ -1,0 +1,49 @@
+"""Secret encryption and signed download links."""
+import hashlib
+import hmac
+
+from cryptography.fernet import Fernet, InvalidToken
+from flask import current_app
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+
+from ..errors import AppError
+
+LINK_MAX_AGE = 60 * 60 * 24 * 14
+
+
+def cfg():
+    return current_app.config["SC"]
+
+
+def encrypt(value: str) -> str:
+    return Fernet(cfg().encryption_key).encrypt(value.encode()).decode() if value else ""
+
+
+def decrypt(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        return Fernet(cfg().encryption_key).decrypt(value.encode()).decode()
+    except InvalidToken:
+        raise AppError("A saved key can no longer be read. Enter it again in Agency settings.", 500, "KEY_UNREADABLE")
+
+
+def valid_hmac(secret: str, body: bytes, signature: str) -> bool:
+    if not secret or not signature:
+        return False
+    return hmac.compare_digest(hmac.new(secret.encode(), body, hashlib.sha256).hexdigest(), signature)
+
+
+def _links():
+    return URLSafeTimedSerializer(cfg().secret_key, salt="file-link")
+
+
+def public_file_url(key: str) -> str:
+    return f"{cfg().public_base_url}/api/public/files/{_links().dumps(key)}"
+
+
+def read_file_token(token: str) -> str:
+    try:
+        return _links().loads(token, max_age=LINK_MAX_AGE)
+    except BadSignature:
+        raise AppError("This link has expired. Ask the shop for a new one.", 404, "NOT_FOUND")

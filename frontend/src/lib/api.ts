@@ -1,0 +1,57 @@
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public code: string, public data: any) { super(message) }
+}
+
+export async function api<T = any>(path: string, opts: { method?: string; json?: unknown; form?: FormData } = {}): Promise<T> {
+  const { json, form } = opts
+  const method = opts.method ?? (json !== undefined || form ? 'POST' : 'GET')
+  let res: Response
+  try {
+    res = await fetch('/api' + path, {
+      method,
+      headers: { 'X-Requested-With': 'signcraft', ...(json !== undefined && { 'Content-Type': 'application/json' }) },
+      body: form ?? (json !== undefined ? JSON.stringify(json) : undefined),
+    })
+  } catch { throw new ApiError('No connection to the server. Check your internet and try again.', 0, 'OFFLINE', null) }
+  const out = await res.json().catch(() => null)
+  if (!res.ok || !out?.success) throw new ApiError(out?.error ?? 'The server did not answer. Try again.', res.status, out?.code ?? '', out?.data)
+  return out.data
+}
+
+export const inr = (v: string | number) =>
+  '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: Number(v) % 1 ? 2 : 0, maximumFractionDigits: 2 })
+
+export const when = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'No date'
+
+export const CATEGORIES: Record<string, string> = {
+  flex_signage: 'Flex and signage', trophies_mementos: 'Trophies and mementos', uv_gifts: 'UV gifts',
+  laser_cutting: 'Laser cutting', print_stationery: 'Print and stationery',
+}
+export const MACHINES: Record<string, string> = { laser: 'Laser', uv_print: 'UV print', flex_eco: 'Flex / eco', framing: 'Framing' }
+export const MODES: Record<string, string> = { upi_qr: 'UPI', cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer' }
+export const STAGES = [
+  { id: 'new', label: 'New / matter pending', color: '#56616e' },
+  { id: 'designing', label: 'Designing', color: '#0091c8' },
+  { id: 'proof_sent', label: 'Proof sent', color: '#f2b705' },
+  { id: 'approved_production', label: 'Approved, on machine', color: '#d6246e' },
+  { id: 'ready_pickup', label: 'Ready for pickup', color: '#14743f' },
+] as const
+
+export type Customer = { id: string; name: string; company_name: string; phone: string; email: string; gstin: string; total_orders: number; total_spend: string; outstanding?: string }
+export type Artwork = {
+  id: string; version: number; status: 'pending' | 'approved' | 'changes_requested'; is_bulk: boolean; rows: number; proof_link: string
+  proof_pdf: string; thumb: string; print_pdf: string; print_svg: string; approved_at: string | null; feedback: string; attachment: string
+}
+export type Payment = { id: string; amount: string; type: string; mode: string; status: string; link_id: string | null; link: string; paid_at: string | null }
+export type Job = {
+  id: string; number: string; title: string; category: string; machine: string | null; specs: string; quantity: number; status: string
+  due_at: string | null; total: string; paid: string; balance: string; payment_status: string; on_credit: boolean
+  invoice_number: string | null; invoice: string; customer: Customer; artwork: Artwork | null; versions?: Artwork[]; payments?: Payment[]
+}
+export type RateItem = {
+  id: string; category: string; name: string; pricing_type: string; base_rate: string; min_units: string; multiplier: string; setup_fee: string
+  tiers: any; addons: { name: string; rate: string; per: string }[]; gst_percent: string; is_active: boolean
+}
+export type Me = { user: { name: string; role: string; email: string }; tenant: { name: string; color: string; plan: string; slug: string }; sandbox: boolean }
+export type Quote = { id: string; number: string; lines: any[]; subtotal: string; gst: string; total: string; pdf: string; status: string; source: string; created_at: string; customer: Customer }

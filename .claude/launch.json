@@ -1,0 +1,3 @@
+{"version":"0.0.1","configurations":[
+{"name":"backend","runtimeExecutable":"bash","runtimeArgs":["-c","cd backend && ../.venv/bin/python -m app.wsgi"],"port":5050},
+{"name":"frontend","runtimeExecutable":"npm","runtimeArgs":["--prefix","frontend","run","dev"],"port":5173}]}

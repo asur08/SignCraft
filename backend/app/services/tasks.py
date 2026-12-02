@@ -1,0 +1,93 @@
+"""DB-backed task queue and its worker thread."""
+import logging
+import threading
+from datetime import timedelta
+
+from sqlalchemy import select
+
+from ..db import db, system_scope, tenant_scope
+from ..models import BackgroundTask, utcnow
+
+log = logging.getLogger(__name__)
+HANDLERS: dict = {}
+MAX_ATTEMPTS = 5
+LEASE = timedelta(minutes=5)
+
+
+def handler(kind: str):
+    def register(fn):
+        HANDLERS[kind] = fn
+        return fn
+    return register
+
+
+def enqueue(kind: str, payload: dict, delay: timedelta = timedelta()) -> BackgroundTask:
+    task = BackgroundTask(kind=kind, payload_json=payload, run_at=utcnow() + delay)
+    db.add(task)
+    return task
+
+
+def run_due(tenant_id=None, include_future: bool = False, limit: int = 50) -> int:
+    """Claim and run tasks one at a time. A claim is a lease, so a crashed worker's task is retried."""
+    done = 0
+    for _ in range(limit):
+        with system_scope():
+            query = select(BackgroundTask).where(BackgroundTask.status == "queued")
+            if not include_future:
+                query = query.where(BackgroundTask.run_at <= utcnow())
+            if tenant_id:
+                query = query.where(BackgroundTask.tenant_id == tenant_id)
+            task = db.scalar(query.order_by(BackgroundTask.run_at).limit(1).with_for_update(skip_locked=True))
+            if task is None:
+                db.rollback()
+                return done
+            task.attempts += 1
+            task.run_at = utcnow() + LEASE
+            if task.attempts > MAX_ATTEMPTS:
+                task.status = "failed"
+                task.last_error = task.last_error or "Worker stopped while running this task"
+                db.commit()
+                continue
+            claimed = (task.id, task.tenant_id, task.kind, dict(task.payload_json))
+            db.commit()
+        _execute(*claimed)
+        done += 1
+    return done
+
+
+def _execute(task_id, tenant_id, kind, payload):
+    with tenant_scope(tenant_id):
+        try:
+            HANDLERS[kind](payload)
+            # Same commit as the handler's work, so a crash cannot leave finished work queued.
+            db.scalar(select(BackgroundTask).where(BackgroundTask.id == task_id)).status = "done"
+            db.commit()
+            return
+        except Exception as exc:
+            db.rollback()
+            error = f"{type(exc).__name__}: {exc}"[:500]
+            log.exception("Task %s (%s) failed", task_id, kind)
+        task = db.scalar(select(BackgroundTask).where(BackgroundTask.id == task_id))
+        task.last_error = error
+        if task.attempts >= MAX_ATTEMPTS:
+            task.status = "failed"
+        else:
+            task.run_at = utcnow() + timedelta(seconds=30 * 2 ** task.attempts)
+        db.commit()
+
+
+def start_worker(app, interval: float = 2.0) -> threading.Event:
+    stop = threading.Event()
+
+    def loop():
+        with app.app_context():
+            while not stop.wait(interval):
+                try:
+                    run_due()
+                except Exception:
+                    log.exception("Worker loop error")
+                finally:
+                    db.remove()
+
+    threading.Thread(target=loop, name="signcraft-worker", daemon=True).start()
+    return stop

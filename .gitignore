@@ -1,0 +1,13 @@
+.env
+.venv/
+.pgdata/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+storage/*
+!storage/.gitkeep
+.pytest_cache/
+.coverage
+graphify-out/
+*.tsbuildinfo
