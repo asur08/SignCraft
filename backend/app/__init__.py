@@ -33,7 +33,9 @@ def create_app(**overrides) -> Flask:
     init_engine(cfg.database_url)
 
     from .api import register
+    from .web import register_web
     register(app)
+    register_web(app)
     _hooks(app)
     _errors(app)
     if cfg.run_worker:
@@ -74,6 +76,8 @@ def _hooks(app: Flask) -> None:
 
     @app.after_request
     def headers(resp):
+        if app.config["SC"].is_prod:
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "no-referrer"  # proof tokens live in URLs
