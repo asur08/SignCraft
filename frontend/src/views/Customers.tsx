@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Users } from 'lucide-react'
 import { api, inr, type Customer, type Job } from '../lib/api'
-import { Dialog, Field, formObject, State, useAction } from '../components/ui'
+import { Dialog, Empty, Field, formObject, State, useAction } from '../components/ui'
 
 export default function Customers() {
   const q = useQuery({ queryKey: ['customers'], queryFn: () => api<Customer[]>('/customers') }), [open, setOpen] = useState(''), [find, setFind] = useState('')
   const rows = q.data?.filter(c => `${c.name} ${c.company_name} ${c.phone}`.toLowerCase().includes(find.toLowerCase())) ?? []
   const owed = q.data?.reduce((s, c) => s + Number(c.outstanding), 0) ?? 0
-  return <div className="p-3 md:p-5"><header className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><h1>Customers and ledger</h1><p>Customers owe you <strong className="text-stop tabular-nums">{inr(owed)}</strong></p></div>
-    <input className="field w-64" type="search" aria-label="Search customers" placeholder="Search name or phone" value={find} onChange={e => setFind(e.target.value)} /></header>
-    <State q={q}><div className="panel overflow-x-auto">{!rows.length ? <p>No customers match.</p> : <table className="w-full min-w-xl text-left"><thead><tr className="border-b border-rule">{['Customer', 'WhatsApp', 'Orders', 'Paid so far', 'Owes', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
-      <tbody>{rows.map(c => <tr key={c.id} className="border-b border-rule"><td className="p-2"><span className="font-semibold">{c.name}</span>{c.company_name && <span className="block text-sm text-quiet">{c.company_name}</span>}</td><td className="p-2">{c.phone}</td><td className="p-2">{c.total_orders}</td><td className="p-2">{inr(c.total_spend)}</td>
-        <td className={`p-2 font-bold ${Number(c.outstanding) > 0 ? 'text-stop' : 'text-go'}`}>{inr(c.outstanding!)}</td><td className="p-2 text-right"><button className="btn" onClick={() => setOpen(c.id)}>Open</button></td></tr>)}</tbody></table>}</div></State>
+  return <div className="page"><header className="mb-5 flex flex-wrap items-end justify-between gap-4"><div><h1>Customers and ledger</h1><p className="mt-4 text-quiet">Customers owe you</p><p className={`text-4xl font-semibold tracking-tight tabular-nums ${owed > 0 ? 'text-stop' : 'text-go'}`}>{inr(owed)}</p></div>
+    <input className="field w-full sm:w-72" type="search" aria-label="Search customers" placeholder="Search name or phone" value={find} onChange={e => setFind(e.target.value)} /></header>
+    <State q={q}><div className="panel @container">{!rows.length ? <Empty icon={Users}>{find ? 'No customers match. Try another name or number.' : 'Customers appear here after their first job or quote.'}</Empty> : <table className="stack w-full text-left"><thead><tr className="border-b border-rule">{['Customer', 'WhatsApp', 'Orders', 'Paid so far', 'Owes', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
+      <tbody>{rows.map(c => <tr key={c.id} className="border-b border-rule last:border-0"><td className="p-2"><span className="font-medium">{c.name}</span>{c.company_name && <span className="block text-sm text-quiet">{c.company_name}</span>}</td><td data-label="WhatsApp" className="p-2">{c.phone}</td><td data-label="Orders" className="p-2">{c.total_orders}</td><td data-label="Paid so far" className="p-2">{inr(c.total_spend)}</td>
+        <td data-label="Owes" className={`p-2 font-semibold ${Number(c.outstanding) > 0 ? 'text-stop' : 'text-go'}`}>{inr(c.outstanding!)}</td><td className="p-2 text-right"><button className="btn btn-plain" aria-label={`Open ${c.name}`} onClick={() => setOpen(c.id)}>Open</button></td></tr>)}</tbody></table>}</div></State>
     {open && <Detail id={open} onClose={() => setOpen('')} />}</div>
 }
 
@@ -19,6 +20,6 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ['customer', id], queryFn: () => api<Customer & { jobs: Job[] }>(`/customers/${id}`) }), { run, busy } = useAction(), c = q.data
   return <Dialog side title={c?.name ?? 'Customer'} onClose={onClose}><State q={q}>{c && <><form key={c.id} className="grid gap-3 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); const json = formObject(e.currentTarget); run(() => api(`/customers/${id}`, { method: 'PATCH', json }), 'Customer saved') }}>
     <Field label="Name"><input className="field" name="name" defaultValue={c.name} required /></Field><Field label="Company"><input className="field" name="company_name" defaultValue={c.company_name} /></Field><Field label="Email"><input className="field" name="email" type="email" defaultValue={c.email} /></Field><Field label="GSTIN"><input className="field" name="gstin" defaultValue={c.gstin} /></Field><button className="btn sm:col-span-2" disabled={busy}>Save customer</button></form>
-    <h3 className="mt-6 mb-2">Jobs</h3><ul className="divide-y divide-rule">{c.jobs.map(j => <li key={j.id} className="flex items-center justify-between gap-3 py-3"><div><p className="font-semibold">{j.number} {j.title}</p><p className="text-sm text-quiet">{inr(j.total)} total, {inr(j.balance)} due</p></div>
+    <h3 className="mt-8 mb-2">Jobs</h3><ul className="divide-y divide-rule">{c.jobs.map(j => <li key={j.id} className="flex items-center justify-between gap-3 py-3"><div><p className="font-medium">{j.number} {j.title}</p><p className="text-sm text-quiet">{inr(j.total)} total, {inr(j.balance)} due</p></div>
       {j.invoice ? <a className="btn" href={j.invoice} target="_blank" rel="noreferrer">{j.invoice_number}</a> : j.status === 'delivered' && <button className="btn" disabled={busy} onClick={() => run(() => api(`/jobs/${j.id}/invoice`, { json: {} }), 'Invoice made')}>Make invoice</button>}</li>)}</ul></>}</State></Dialog>
 }

@@ -35,6 +35,7 @@ class Config:
     platform_key_secret: str
     platform_webhook_secret: str
     plan_ids: dict
+    web_dir: Path = ROOT / "frontend" / "dist"
     run_worker: bool = True
     rate_limits: bool = True
 

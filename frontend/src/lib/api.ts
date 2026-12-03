@@ -31,11 +31,11 @@ export const CATEGORIES: Record<string, string> = {
 export const MACHINES: Record<string, string> = { laser: 'Laser', uv_print: 'UV print', flex_eco: 'Flex / eco', framing: 'Framing' }
 export const MODES: Record<string, string> = { upi_qr: 'UPI', cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer' }
 export const STAGES = [
-  { id: 'new', label: 'New / matter pending', color: '#56616e' },
-  { id: 'designing', label: 'Designing', color: '#0091c8' },
-  { id: 'proof_sent', label: 'Proof sent', color: '#f2b705' },
-  { id: 'approved_production', label: 'Approved, on machine', color: '#d6246e' },
-  { id: 'ready_pickup', label: 'Ready for pickup', color: '#14743f' },
+  { id: 'new', label: 'New / matter pending', color: 'var(--stage-new)' },
+  { id: 'designing', label: 'Designing', color: 'var(--stage-designing)' },
+  { id: 'proof_sent', label: 'Proof sent', color: 'var(--stage-proof)' },
+  { id: 'approved_production', label: 'Approved, on machine', color: 'var(--stage-machine)' },
+  { id: 'ready_pickup', label: 'Ready for pickup', color: 'var(--stage-ready)' },
 ] as const
 
 export type Customer = { id: string; name: string; company_name: string; phone: string; email: string; gstin: string; total_orders: number; total_spend: string; outstanding?: string }

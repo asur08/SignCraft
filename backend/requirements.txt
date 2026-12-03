@@ -17,5 +17,7 @@ potracer>=0.0.4
 openpyxl>=3.1
 segno>=1.6
 defusedxml>=0.7.1
+boto3>=1.40,<2
+gunicorn>=23
 pytest>=8
 pytest-cov>=5

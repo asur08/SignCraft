@@ -10,11 +10,11 @@ export default function DeliverDialog({ job, onClose }: { job: Job; onClose: () 
   }
   return <Dialog title={due ? 'Balance still due' : 'Mark as delivered'} onClose={onClose}>
     {due ? <>
-      <p className="mb-1">Do not hand over {job.number} until this is settled.</p>
-      <p className="mb-4 text-4xl font-bold text-stop tabular-nums">{inr(job.balance)}</p>
+      <p className="text-quiet">Do not hand over {job.number} until this is settled.</p>
+      <p className="mt-1 mb-5 text-5xl font-semibold tracking-tight text-stop tabular-nums">{inr(job.balance)}</p>
       <Field label="How did the customer settle it?"><Select empty="Choose one" options={{ ...MODES, credit: 'Credit account (pay later)' }} value={mode} onChange={e => setMode(e.target.value)} /></Field>
     </> : <p>{job.number} is paid in full. Hand it over?</p>}
-    <div className="mt-5 flex justify-end gap-2"><button className="btn" onClick={onClose}>Keep in shop</button>
+    <div className="mt-6 flex flex-wrap justify-end gap-2"><button className="btn" onClick={onClose}>Keep in shop</button>
       <button className="btn btn-go" disabled={busy || (due && !mode)} onClick={go}>{due && mode && mode !== 'credit' ? `Record ${inr(job.balance)} and deliver` : 'Mark as delivered'}</button></div>
   </Dialog>
 }

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { ArrowUp, FileText, MessageSquare, User } from 'lucide-react'
 import { api, inr, when, type Quote, type RateItem } from '../lib/api'
-import { Field, formObject, Select, useAction } from '../components/ui'
+import { Empty, Field, formObject, Select, useAction } from '../components/ui'
 import { useMe } from '../components/Shell'
 
 export default function Quotes() {
-  return <div className="p-3 md:p-5"><h1 className="mb-4">Quotes and WhatsApp</h1>
+  return <div className="page"><h1 className="mb-5">Quotes and WhatsApp</h1>
     <div className="grid items-start gap-5 xl:grid-cols-[3fr_2fr]"><Inbox /><Calculator /></div><QuoteList /></div>
 }
 
@@ -22,25 +23,32 @@ function Inbox() {
   useEffect(() => { const el = end.current; if (el) el.scrollTop = el.scrollHeight }, [thread.data?.length, phone])
   const simulate = async (d: Record<string, string>) => { if (await run(() => api('/sandbox/whatsapp', { json: d })) === undefined) return; const digits = d.phone.replace(/\D/g, ''); setPhone(digits.length === 10 ? '+91' + digits : '+' + digits) }
   const buttonsOf = thread.data?.filter(m => m.direction === 'out').at(-1)?.buttons ?? []
-  return <section className="panel"><h2 className="mb-3">WhatsApp inbox</h2>
-    <div className="grid min-h-96 gap-3 md:grid-cols-[13rem_1fr]">
-      <ul className="max-h-[32rem] overflow-y-auto border-rule md:border-r md:pr-2">{!list.data?.length && <li className="text-quiet">No conversations yet.</li>}
-        {list.data?.map(s => <li key={s.phone}><button onClick={() => setPhone(s.phone)} aria-pressed={phone === s.phone} className={`w-full rounded-md p-2 text-left ${phone === s.phone ? 'bg-ink text-white' : 'hover:bg-bench'}`}>
-          <span className="block font-semibold">{s.name || s.phone}</span><span className={`text-sm ${s.state === 'human' && phone !== s.phone ? 'font-bold text-stop' : ''}`}>{stateLabel(s.state)}</span></button></li>)}</ul>
-      <div className="flex min-w-0 flex-col">{!phone ? <p className="m-auto text-quiet">Choose a conversation.</p> : <>
-        <div ref={end} className="flex max-h-96 flex-1 flex-col gap-2 overflow-y-auto p-1">{thread.data?.map(m => <div key={m.id} className={`max-w-[85%] rounded-lg px-3 py-2 break-words whitespace-pre-line ${m.direction === 'in' ? 'self-start bg-bench' : 'self-end bg-emerald-100'}`}>
+  return <section className="overflow-hidden rounded-lg bg-surface shadow-card" aria-label="WhatsApp inbox">
+    <div className="grid md:h-[34rem] md:grid-cols-[15rem_1fr]">
+      <div className="flex min-h-0 flex-col border-rule max-md:border-b md:border-r"><h2 className="px-4 pt-4 pb-2">WhatsApp</h2>
+        <ul className="grid content-start gap-0.5 overflow-y-auto p-2 max-md:max-h-40">{!list.data?.length && <li><Empty icon={MessageSquare}>New customer messages show up here.</Empty></li>}
+          {list.data?.map(s => <li key={s.phone}><button onClick={() => setPhone(s.phone)} aria-pressed={phone === s.phone} className={`flex w-full items-center gap-3 rounded-md p-2 text-left transition-colors ${phone === s.phone ? 'bg-fill' : 'hover:bg-fill'}`}>
+            <Avatar name={s.name} /><span className="min-w-0"><span className="block truncate font-medium">{s.name || s.phone}</span>
+            <span className={`text-sm ${s.state === 'human' ? 'font-semibold text-stop' : 'text-quiet'}`}>{stateLabel(s.state)}</span></span></button></li>)}</ul></div>
+      <div className="flex min-h-72 min-w-0 flex-col md:min-h-0">{!phone ? <div className="m-auto"><Empty icon={MessageSquare}>Choose a conversation to read it and reply.</Empty></div> : <>
+        <p className="border-b border-rule px-4 py-3 font-semibold">{list.data?.find(s => s.phone === phone)?.name || phone}</p>
+        <div ref={end} tabIndex={0} role="log" aria-label="Messages" className="flex flex-1 flex-col gap-2 overflow-y-auto p-4 max-md:max-h-72">{thread.data?.map(m => { const mine = m.direction !== 'in'; return <div key={m.id} className={`max-w-[85%] rounded-[18px] px-3.5 py-2 break-words whitespace-pre-line ${mine ? 'self-end rounded-br-[5px] bg-accent-fill text-white' : 'self-start rounded-bl-[5px] bg-fill'}`}>
           {m.body}{m.document && <a className="mt-1 block font-semibold underline" href={m.document} target="_blank" rel="noreferrer">{m.filename}</a>}
-          {m.buttons.length > 0 && <p className="mt-1 text-sm">Buttons: {m.buttons.map(b => b.title).join(', ')}</p>}<span className="block text-xs text-quiet">{when(m.at)}{m.status === 'queued' && ', sending'}</span></div>)}</div>
-        <form className="mt-2 flex gap-2" onSubmit={e => { e.preventDefault(); const f = e.currentTarget; run(() => api(`/inbox/${encodeURIComponent(phone)}/reply`, { json: formObject(f) })).then(r => { if (r !== undefined) f.reset() }) }}>
-          <input name="text" className="field" aria-label="Reply as staff" placeholder="Reply as staff" required /><button className="btn" disabled={busy}>Send</button></form></>}</div>
+          {m.buttons.length > 0 && <p className="mt-1 text-sm">Buttons: {m.buttons.map(b => b.title).join(', ')}</p>}<span className={`mt-0.5 block text-xs ${mine ? '' : 'text-quiet'}`}>{when(m.at)}{m.status === 'queued' && ', sending'}</span></div> })}</div>
+        <form className="flex gap-2 border-t border-rule p-3" onSubmit={e => { e.preventDefault(); const f = e.currentTarget; run(() => api(`/inbox/${encodeURIComponent(phone)}/reply`, { json: formObject(f) })).then(r => { if (r !== undefined) f.reset() }) }}>
+          <input name="text" className="field rounded-full px-4" aria-label="Reply as staff" placeholder="Reply as staff" required /><button className="btn btn-main size-11 shrink-0 rounded-full p-0" aria-label="Send" disabled={busy}><ArrowUp size={20} /></button></form></>}</div>
     </div>
-    {me.sandbox && <form className="mt-4 grid gap-2 rounded-md border-2 border-dashed border-slate-400 p-3 sm:grid-cols-[9rem_9rem_1fr_auto]" onSubmit={e => { e.preventDefault(); const f = e.currentTarget; simulate(formObject(f)); (f.elements.namedItem('text') as HTMLInputElement).value = '' }}>
-      <p className="font-semibold sm:col-span-4">Test: message from a customer</p>
-      <input name="phone" className="field" aria-label="Customer phone" defaultValue="9846000123" required /><input name="name" className="field" aria-label="Customer name" defaultValue="Biju Varma" />
-      <input name="text" className="field" aria-label="Customer message" placeholder="Star flex venam 10 x 4 adi" required /><button className="btn" disabled={busy}>Receive</button>
-      {phone && buttonsOf.length > 0 && <div className="flex flex-wrap gap-2 sm:col-span-4">{buttonsOf.map(b => <button key={b.id} type="button" className="btn" disabled={busy} onClick={() => simulate({ phone, text: b.title, button_id: b.id })}>Customer taps “{b.title}”</button>)}</div>}</form>}
+    {me.sandbox && <details className="border-t border-rule"><summary className="min-h-11 px-4 py-3 text-sm font-medium text-quiet">Test tools</summary>
+      <form className="grid gap-2 px-4 pb-4 sm:grid-cols-[9rem_9rem_1fr_auto]" onSubmit={e => { e.preventDefault(); const f = e.currentTarget; simulate(formObject(f)); (f.elements.namedItem('text') as HTMLInputElement).value = '' }}>
+        <p className="text-sm text-quiet sm:col-span-4">Pretend a customer sent you a message.</p>
+        <input name="phone" className="field" aria-label="Customer phone" defaultValue="9846000123" required /><input name="name" className="field" aria-label="Customer name" defaultValue="Biju Varma" />
+        <input name="text" className="field" aria-label="Customer message" placeholder="Star flex venam 10 x 4 adi" required /><button className="btn" disabled={busy}>Receive</button>
+        {phone && buttonsOf.length > 0 && <div className="flex flex-wrap gap-2 sm:col-span-4">{buttonsOf.map(b => <button key={b.id} type="button" className="btn" disabled={busy} onClick={() => simulate({ phone, text: b.title, button_id: b.id })}>Customer taps “{b.title}”</button>)}</div>}</form></details>}
   </section>
 }
+
+const Avatar = ({ name }: { name: string }) => <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-accent-tint text-sm font-semibold text-accent">
+  {name ? name.split(/\s+/).slice(0, 2).map(w => [...w][0]).join('').toUpperCase() : <User size={18} />}</span>
 
 function Calculator() {
   const items = useQuery({ queryKey: ['rates'], queryFn: () => api<RateItem[]>('/rate-card') })
@@ -54,17 +62,17 @@ function Calculator() {
   const opt = (l: string[]) => Object.fromEntries(l.map(x => [x, x])), p = ready ? price.data : undefined
   const save = (send: boolean) => run(() => api('/quotes', { json: { ...who, lines: [spec], send } }), send ? 'Estimate sent on WhatsApp' : 'Estimate saved')
   const n = (k: string, label: string) => <Field label={label}><input className="field" type="number" min={0} step="any" value={spec[k] ?? ''} onChange={set(k)} /></Field>
-  return <section className="panel grid gap-3"><h2>Quick quote</h2>
+  return <section className="panel grid gap-4"><h2>Quick quote</h2>
     <Field label="Item"><Select empty="Choose an item" value={spec.item_id ?? ''} options={Object.fromEntries((items.data ?? []).filter(i => i.is_active).map(i => [i.id, i.name]))} onChange={e => setSpec({ unit: 'feet', quantity: '1', addons: [], item_id: e.target.value })} /></Field>
     {item?.pricing_type === 'per_sqft' && <div className="grid grid-cols-3 gap-2">{n('width', 'Width')}{n('height', 'Height')}<Field label="Unit"><Select value={spec.unit} options={opt(['feet', 'inches', 'cm', 'mm'])} onChange={set('unit')} /></Field></div>}
     {sizes.length > 0 && <Field label="Size"><Select value={spec.size ?? sizes[0]} options={opt(sizes)} onChange={set('size')} /></Field>}
     {thick.length > 0 && <div className="grid grid-cols-3 gap-2"><Field label="Thickness"><Select value={spec.thickness ?? thick[0]} options={opt(thick)} onChange={set('thickness')} /></Field>{n('sheets', 'Sheets')}{n('minutes', 'Laser min')}</div>}
     {item && item.pricing_type !== 'custom_quote' && <Field label="Quantity"><input className="field" type="number" min={1} value={spec.quantity} onChange={set('quantity')} /></Field>}
-    {item?.addons.map(a => <label key={a.name} className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5" checked={spec.addons.includes(a.name)} onChange={e => setSpec({ ...spec, addons: e.target.checked ? [...spec.addons, a.name] : spec.addons.filter((x: string) => x !== a.name) })} />
+    {item?.addons.map(a => <label key={a.name} className="flex min-h-11 items-center gap-3 first-letter:uppercase"><input type="checkbox" className="switch" checked={spec.addons.includes(a.name)} onChange={e => setSpec({ ...spec, addons: e.target.checked ? [...spec.addons, a.name] : spec.addons.filter((x: string) => x !== a.name) })} />
       {a.name.replace(/_/g, ' ')}, {inr(a.rate)} per {a.per}</label>)}
     {ready && price.error && <p role="alert" className="text-stop">{price.error.message}</p>}
-    {p?.requires_site_visit && <p className="font-bold text-stop">Hot Custom Lead — Site Visit Required</p>}
-    {p && !p.requires_site_visit && <><div className="rounded-md bg-bench p-3"><p>{p.lines[0].detail}</p><p>{inr(p.subtotal)} + {inr(p.gst_amount)} GST</p><p className="text-3xl font-bold tabular-nums">{inr(p.total_amount)}</p></div>
+    {p?.requires_site_visit && <p className="rounded-md bg-stop-tint p-4 font-semibold text-stop">Hot Custom Lead — Site Visit Required</p>}
+    {p && !p.requires_site_visit && <><div className="rounded-lg bg-bench p-4 tabular-nums"><p className="text-4xl font-semibold tracking-tight">{inr(p.total_amount)}</p><p className="mt-1 text-quiet">{inr(p.subtotal)} + {inr(p.gst_amount)} GST</p><p className="mt-2 text-sm text-quiet">{p.lines[0].detail}</p></div>
       <div className="grid grid-cols-2 gap-2"><Field label="Customer"><input className="field" value={who.customer_name} onChange={e => setWho({ ...who, customer_name: e.target.value })} /></Field><Field label="WhatsApp"><input className="field" type="tel" value={who.phone} onChange={e => setWho({ ...who, phone: e.target.value })} /></Field></div>
       <div className="flex gap-2"><button className="btn flex-1" disabled={busy || !who.phone || !who.customer_name} onClick={() => save(false)}>Save estimate</button><button className="btn btn-main flex-1" disabled={busy || !who.phone || !who.customer_name} onClick={() => save(true)}>Send on WhatsApp</button></div></>}
   </section>
@@ -72,8 +80,8 @@ function Calculator() {
 
 function QuoteList() {
   const q = useQuery({ queryKey: ['quotes'], queryFn: () => api<Quote[]>('/quotes') }), { run, busy } = useAction()
-  return <section className="panel mt-5 overflow-x-auto"><h2 className="mb-2">Estimates</h2>{!q.data?.length ? <p className="text-quiet">Estimates you make or the bot sends appear here.</p> :
-    <table className="w-full min-w-xl text-left"><thead><tr className="border-b border-rule">{['Number', 'Customer', 'Item', 'Total', 'Status', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
-      <tbody>{q.data.map(x => <tr key={x.id} className="border-b border-rule"><td className="p-2"><a className="font-semibold underline" href={x.pdf} target="_blank" rel="noreferrer">{x.number}</a></td><td className="p-2">{x.customer.name}</td><td className="p-2">{x.lines[0]?.name}</td><td className="p-2">{inr(x.total)}</td>
-        <td className="p-2">{x.status}{x.source === 'whatsapp_bot' && ', by bot'}</td><td className="p-2">{['draft', 'sent'].includes(x.status) && <button className="btn" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/convert`, { json: {} }), 'Job created and advance link sent')}>Make job</button>}</td></tr>)}</tbody></table>}</section>
+  return <section className="panel @container mt-5"><h2 className="mb-3">Estimates</h2>{!q.data?.length ? <Empty icon={FileText}>Estimates you make or the bot sends appear here.</Empty> :
+    <table className="stack w-full text-left"><thead><tr className="border-b border-rule">{['Number', 'Customer', 'Item', 'Total', 'Status', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
+      <tbody>{q.data.map(x => <tr key={x.id} className="border-b border-rule last:border-0"><td className="p-2"><a className="link" href={x.pdf} target="_blank" rel="noreferrer">{x.number}</a></td><td data-label="Customer" className="p-2">{x.customer.name}</td><td data-label="Item" className="p-2">{x.lines[0]?.name}</td><td data-label="Total" className="p-2">{inr(x.total)}</td>
+        <td data-label="Status" className="p-2"><span><span className={`pill ${x.status === 'converted' ? 'bg-go-tint text-go' : x.status === 'sent' ? 'bg-accent-tint text-accent' : 'bg-fill text-quiet'}`}>{x.status[0].toUpperCase() + x.status.slice(1)}</span>{x.source === 'whatsapp_bot' && <span className="ml-2 text-sm text-quiet">by bot</span>}</span></td><td className="p-2 text-right">{['draft', 'sent'].includes(x.status) && <button className="btn" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/convert`, { json: {} }), 'Job created and advance link sent')}>Make job</button>}</td></tr>)}</tbody></table>}</section>
 }
