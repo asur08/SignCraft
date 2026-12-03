@@ -9,9 +9,9 @@ export default function Customers() {
   const owed = q.data?.reduce((s, c) => s + Number(c.outstanding), 0) ?? 0
   return <div className="p-3 md:p-5"><header className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><h1>Customers and ledger</h1><p>Customers owe you <strong className="text-stop tabular-nums">{inr(owed)}</strong></p></div>
     <input className="field w-64" type="search" aria-label="Search customers" placeholder="Search name or phone" value={find} onChange={e => setFind(e.target.value)} /></header>
-    <State q={q}><div className="panel overflow-x-auto">{!rows.length ? <p>No customers match.</p> : <table className="w-full min-w-xl text-left"><thead><tr className="border-b border-rule">{['Customer', 'WhatsApp', 'Orders', 'Paid so far', 'Owes', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
-      <tbody>{rows.map(c => <tr key={c.id} className="border-b border-rule"><td className="p-2"><span className="font-semibold">{c.name}</span>{c.company_name && <span className="block text-sm text-quiet">{c.company_name}</span>}</td><td className="p-2">{c.phone}</td><td className="p-2">{c.total_orders}</td><td className="p-2">{inr(c.total_spend)}</td>
-        <td className={`p-2 font-bold ${Number(c.outstanding) > 0 ? 'text-stop' : 'text-go'}`}>{inr(c.outstanding!)}</td><td className="p-2 text-right"><button className="btn" onClick={() => setOpen(c.id)}>Open</button></td></tr>)}</tbody></table>}</div></State>
+    <State q={q}><div className="panel @container">{!rows.length ? <p>No customers match.</p> : <table className="stack w-full text-left"><thead><tr className="border-b border-rule">{['Customer', 'WhatsApp', 'Orders', 'Paid so far', 'Owes', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
+      <tbody>{rows.map(c => <tr key={c.id} className="border-b border-rule"><td className="p-2"><span className="font-semibold">{c.name}</span>{c.company_name && <span className="block text-sm text-quiet">{c.company_name}</span>}</td><td data-label="WhatsApp" className="p-2">{c.phone}</td><td data-label="Orders" className="p-2">{c.total_orders}</td><td data-label="Paid so far" className="p-2">{inr(c.total_spend)}</td>
+        <td data-label="Owes" className={`p-2 font-bold ${Number(c.outstanding) > 0 ? 'text-stop' : 'text-go'}`}>{inr(c.outstanding!)}</td><td className="p-2 text-right"><button className="btn" onClick={() => setOpen(c.id)}>Open</button></td></tr>)}</tbody></table>}</div></State>
     {open && <Detail id={open} onClose={() => setOpen('')} />}</div>
 }
 

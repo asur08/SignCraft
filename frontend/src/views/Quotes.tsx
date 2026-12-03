@@ -72,8 +72,8 @@ function Calculator() {
 
 function QuoteList() {
   const q = useQuery({ queryKey: ['quotes'], queryFn: () => api<Quote[]>('/quotes') }), { run, busy } = useAction()
-  return <section className="panel mt-5 overflow-x-auto"><h2 className="mb-2">Estimates</h2>{!q.data?.length ? <p className="text-quiet">Estimates you make or the bot sends appear here.</p> :
-    <table className="w-full min-w-xl text-left"><thead><tr className="border-b border-rule">{['Number', 'Customer', 'Item', 'Total', 'Status', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
-      <tbody>{q.data.map(x => <tr key={x.id} className="border-b border-rule"><td className="p-2"><a className="font-semibold underline" href={x.pdf} target="_blank" rel="noreferrer">{x.number}</a></td><td className="p-2">{x.customer.name}</td><td className="p-2">{x.lines[0]?.name}</td><td className="p-2">{inr(x.total)}</td>
-        <td className="p-2">{x.status}{x.source === 'whatsapp_bot' && ', by bot'}</td><td className="p-2">{['draft', 'sent'].includes(x.status) && <button className="btn" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/convert`, { json: {} }), 'Job created and advance link sent')}>Make job</button>}</td></tr>)}</tbody></table>}</section>
+  return <section className="panel @container mt-5"><h2 className="mb-2">Estimates</h2>{!q.data?.length ? <p className="text-quiet">Estimates you make or the bot sends appear here.</p> :
+    <table className="stack w-full text-left"><thead><tr className="border-b border-rule">{['Number', 'Customer', 'Item', 'Total', 'Status', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
+      <tbody>{q.data.map(x => <tr key={x.id} className="border-b border-rule"><td className="p-2"><a className="font-semibold underline" href={x.pdf} target="_blank" rel="noreferrer">{x.number}</a></td><td data-label="Customer" className="p-2">{x.customer.name}</td><td data-label="Item" className="p-2">{x.lines[0]?.name}</td><td data-label="Total" className="p-2">{inr(x.total)}</td>
+        <td data-label="Status" className="p-2">{x.status}{x.source === 'whatsapp_bot' && ', by bot'}</td><td className="p-2">{['draft', 'sent'].includes(x.status) && <button className="btn" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/convert`, { json: {} }), 'Job created and advance link sent')}>Make job</button>}</td></tr>)}</tbody></table>}</section>
 }

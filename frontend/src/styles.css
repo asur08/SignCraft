@@ -38,6 +38,18 @@
   .pill { @apply inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] font-semibold whitespace-nowrap; }
 }
 
+/* Tables become stacked rows when their panel is too narrow for columns. */
+@container (width < 42rem) {
+  .stack, .stack tbody, .stack tr, .stack th, .stack td { display: block; }
+  .stack thead { display: none; }
+  .stack tr { padding-block: 8px; }
+  .stack td { padding: 2px 0; text-align: left; overflow-wrap: anywhere; }
+  .stack td[data-label] { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); }
+  .stack td[data-label]::before { content: attr(data-label); font-weight: 400; white-space: nowrap; color: var(--color-quiet); }
+  .stack td:empty { display: none; }
+  .stack .btn { margin-top: 6px; }
+}
+
 /* Deadline alert: opacity only, off for reduced motion. */
 @keyframes late { 50% { opacity: .55; } }
 .late { animation: late 1.4s ease-in-out infinite; }

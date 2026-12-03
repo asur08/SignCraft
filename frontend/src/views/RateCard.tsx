@@ -16,11 +16,11 @@ export default function RateCard() {
   const q = useQuery({ queryKey: ['rates'], queryFn: () => api<RateItem[]>('/rate-card') }), me = useMe()
   const [edit, setEdit] = useState<Partial<RateItem> | null>(null), owner = me.user.role === 'owner'
   return <div className="p-3 md:p-5"><header className="mb-4 flex items-center justify-between"><h1>Rate card and add-ons</h1>{owner && <button className="btn btn-main" onClick={() => setEdit({})}><Plus size={18} />Add item</button>}</header>
-    <State q={q}><div className="panel overflow-x-auto">{!q.data?.length && <p>No rates yet. Add your first item so the bot and counter can quote.</p>}
-      <table className="w-full min-w-2xl text-left"><tbody>{Object.entries(CATEGORIES).map(([c, label]) => { const rows = q.data?.filter(i => i.category === c) ?? []; return rows.length === 0 ? null : [
+    <State q={q}><div className="panel @container">{!q.data?.length && <p>No rates yet. Add your first item so the bot and counter can quote.</p>}
+      <table className="stack w-full text-left"><tbody>{Object.entries(CATEGORIES).map(([c, label]) => { const rows = q.data?.filter(i => i.category === c) ?? []; return rows.length === 0 ? null : [
         <tr key={c}><th colSpan={5} className="pt-5 pb-1 text-base">{label}</th></tr>,
-        ...rows.map(i => <tr key={i.id} className={`border-t border-rule align-top ${i.is_active ? '' : 'text-quiet'}`}><td className="p-2 font-semibold">{i.name}{!i.is_active && ' (off)'}</td><td className="p-2 whitespace-pre-line">{summary(i)}</td>
-          <td className="p-2">{i.addons.map(a => a.name.replace(/_/g, ' ')).join(', ')}</td><td className="p-2">{Number(i.gst_percent)}% GST</td><td className="p-2 text-right">{owner && <button className="btn" onClick={() => setEdit(i)}>Edit</button>}</td></tr>)] })}</tbody></table></div></State>
+        ...rows.map(i => <tr key={i.id} className={`border-t border-rule align-top ${i.is_active ? '' : 'text-quiet'}`}><td className="p-2 font-semibold">{i.name}{!i.is_active && ' (off)'}</td><td data-label="Price" className="p-2 whitespace-pre-line">{summary(i)}</td>
+          <td data-label="Add-ons" className="p-2">{i.addons.map(a => a.name.replace(/_/g, ' ')).join(', ')}</td><td data-label="Tax" className="p-2">{Number(i.gst_percent)}% GST</td><td className="p-2 text-right">{owner && <button className="btn" onClick={() => setEdit(i)}>Edit</button>}</td></tr>)] })}</tbody></table></div></State>
     {edit && <Editor item={edit} onClose={() => setEdit(null)} />}</div>
 }
 
