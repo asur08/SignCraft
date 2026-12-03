@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
-import { Clock, Plus } from 'lucide-react'
+import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, rectIntersection, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
+import { Clock, PackageCheck, Plus } from 'lucide-react'
 import { api, inr, MACHINES, STAGES, when, type Job } from '../lib/api'
 import { State, useToast } from '../components/ui'
 import JobDrawer from '../components/JobDrawer'
@@ -10,7 +10,13 @@ import NewJob from '../components/NewJob'
 import DeliverDialog from '../components/DeliverDialog'
 
 const FOUR_HOURS = 4 * 3600_000
-const FILTERS = { due: 'Due today', unpaid: 'Unpaid balance' }
+const FILTERS = { '': 'All', due: 'Due today', unpaid: 'Unpaid balance' }
+
+// The delivered zone floats over the columns, so it wins when the pointer is on both.
+const collide: CollisionDetection = args => {
+  const hits = pointerWithin(args), zone = hits.find(h => h.id === 'delivered')
+  return zone ? [zone] : hits.length ? hits : rectIntersection(args)
+}
 
 export default function Board() {
   const q = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/jobs'), refetchInterval: 10000 })
@@ -40,17 +46,17 @@ export default function Board() {
     qc.invalidateQueries()
   }
 
-  return <div className="flex h-full flex-col p-3 md:p-5">
-    <header className="mb-4 flex flex-wrap items-center gap-2">
+  return <div className="page flex min-h-full max-w-none flex-col md:px-6">
+    <header className="mb-5 flex flex-wrap items-center gap-2">
       <h1 className="mr-auto">Shop floor</h1>
+      <div role="group" aria-label="Show" className="segmented">{Object.entries(FILTERS).map(([k, v]) => <button key={k} aria-pressed={only === k} onClick={() => set('only', k)}>{v}</button>)}</div>
       <select className="field w-auto" aria-label="Machine" value={machine} onChange={e => set('machine', e.target.value)}>
         <option value="">All machines</option>{Object.entries(MACHINES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-      {Object.entries(FILTERS).map(([k, v]) => <button key={k} aria-pressed={only === k} className={`btn ${only === k ? 'btn-main' : ''}`} onClick={() => set('only', only === k ? '' : k)}>{v}</button>)}
       <button className="btn btn-main" onClick={() => setAdding(true)}><Plus size={18} />New job</button>
     </header>
     <State q={q}>
-      <DndContext sensors={sensors} onDragStart={e => setDragging(e.active.data.current?.job)} onDragCancel={() => setDragging(null)} onDragEnd={drop}>
-        <div className="grid flex-1 snap-x auto-cols-[minmax(13.5rem,1fr)] grid-flow-col gap-px overflow-x-auto rounded-lg border border-rule bg-rule">
+      <DndContext sensors={sensors} collisionDetection={collide} onDragStart={e => setDragging(e.active.data.current?.job)} onDragCancel={() => setDragging(null)} onDragEnd={drop}>
+        <div className="-mx-2 grid flex-1 snap-x auto-cols-[minmax(13.5rem,1fr)] grid-flow-col gap-1 overflow-x-auto max-md:auto-cols-[80vw]">
           {STAGES.map(s => <Column key={s.id} stage={s} jobs={jobs.filter(j => j.status === s.id)} onOpen={id => set('job', id)} />)}
         </div>
         <DeliveredZone active={!!dragging} />
@@ -65,52 +71,55 @@ export default function Board() {
 
 function Column({ stage, jobs, onOpen }: { stage: typeof STAGES[number]; jobs: Job[]; onOpen: (id: string) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id })
-  return <section ref={setNodeRef} data-stage={stage.id} aria-label={stage.label} className={`flex min-h-[60dvh] snap-start flex-col ${isOver ? 'bg-white' : 'bg-bench'}`}>
-    <div aria-hidden="true" className="h-3" style={{ background: stage.color }} />
-    <header className="flex items-baseline justify-between px-3 py-2"><h2 className="text-base">{stage.label}</h2><span className="font-bold tabular-nums">{jobs.length}</span></header>
-    <ul className="flex flex-col gap-2 px-2 pb-4">{jobs.map(j => <li key={j.id}><Draggable job={j} onOpen={onOpen} /></li>)}</ul>
+  return <section ref={setNodeRef} data-stage={stage.id} aria-label={stage.label} className={`flex min-h-[60dvh] snap-start flex-col rounded-lg px-2 pt-1 pb-4 transition-colors ${isOver ? 'bg-accent-tint' : ''}`}>
+    <header className="flex items-center gap-2 px-1 py-2"><i aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: stage.color }} />
+      <h2 className="min-w-0 truncate text-[15px]" title={stage.label}>{stage.label}</h2><span className="ml-auto text-quiet tabular-nums">{jobs.length}</span></header>
+    {jobs.length ? <ul className="flex flex-col gap-2.5">{jobs.map(j => <li key={j.id}><Draggable job={j} onOpen={onOpen} /></li>)}</ul>
+      : <p className="rounded-lg border border-dashed border-rule p-4 text-center text-sm text-quiet">No jobs here</p>}
   </section>
 }
 
+/** Always mounted so dnd-kit can measure it; only shown while a card is held. */
 function DeliveredZone({ active }: { active: boolean }) {
-  const { setNodeRef, isOver } = useDroppable({ id: 'delivered' })
-  return <div ref={setNodeRef} className={`mt-3 rounded-lg border-2 border-dashed p-4 text-center font-semibold ${isOver ? 'border-go bg-white text-go' : active ? 'border-slate-500' : 'border-rule text-quiet'}`}>Drop here when delivered</div>
+  const { setNodeRef, isOver } = useDroppable({ id: 'delivered', disabled: !active })
+  return <div ref={setNodeRef} aria-hidden={!active} className={`glass pointer-events-none fixed bottom-[calc(var(--tabs)+1.25rem)] left-1/2 z-10 flex w-[min(90vw,34rem)] -translate-x-1/2 items-center justify-center gap-2 rounded-xl border-2 border-dashed p-5 font-semibold shadow-lift transition-opacity ${active ? 'opacity-100' : 'opacity-0'} ${isOver ? 'border-go text-go' : 'border-edge'}`}>
+    <PackageCheck size={20} />Drop here when delivered</div>
 }
 
 function Draggable({ job, onOpen }: { job: Job; onOpen: (id: string) => void }) {
-  const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: job.id, data: { job } })
-  return <div ref={setNodeRef} {...listeners} {...attributes} role="group" aria-label={`${job.number} ${job.title}`} style={{ opacity: isDragging ? .35 : 1, touchAction: 'manipulation' }}>
+  const { setNodeRef, setActivatorNodeRef, listeners, attributes, isDragging } = useDraggable({ id: job.id, data: { job } })
+  // The activator ref keeps Enter on the title opening the job instead of starting a drag.
+  return <div ref={el => { setNodeRef(el); setActivatorNodeRef(el) }} {...listeners} {...attributes} role="group" aria-label={`${job.number} ${job.title}`} className="rounded-lg" style={{ opacity: isDragging ? .35 : 1, touchAction: 'manipulation' }}>
     <Card job={job} onOpen={() => onOpen(job.id)} /></div>
 }
 
 export function Deadline({ iso, done }: { iso: string | null; done?: boolean }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t) }, [])
-  if (!iso) return <span className="pill bg-bench text-quiet">No date</span>
+  if (!iso) return <span className="pill bg-fill text-quiet">No date</span>
   const left = +new Date(iso) - now, abs = Math.abs(left), h = Math.floor(abs / 3600_000), m = Math.floor(abs % 3600_000 / 60000)
   const span = h >= 48 ? `${Math.floor(h / 24)} days` : h ? `${h}h ${m}m` : `${m}m`
   const urgent = left < FOUR_HOURS && !done
-  return <span title={when(iso)} className={`pill ${urgent ? 'late bg-stop text-white' : 'bg-bench'}`}><Clock size={13} />{left < 0 ? `${span} late` : `${span} left`}</span>
+  return <span title={when(iso)} className={`pill ${urgent ? 'late bg-stop-fill text-white' : 'bg-fill'}`}><Clock size={13} />{left < 0 ? `${span} late` : `${span} left`}</span>
 }
 
 export function Approval({ job }: { job: Job }) {
   const a = job.artwork
   if (!a) return null
-  if (a.status === 'approved') return <span className="pill bg-emerald-100 text-go">✅ Approved v{a.version}</span>
-  if (a.status === 'changes_requested') return <span className="pill bg-red-100 text-stop">🔄 Revision requested</span>
-  return <span className="pill bg-amber-100 text-wait">⏳ Proof pending v{a.version}</span>
+  if (a.status === 'approved') return <span className="pill bg-go-tint text-go">✅ Approved v{a.version}</span>
+  if (a.status === 'changes_requested') return <span className="pill bg-stop-tint text-stop">🔄 Revision requested</span>
+  return <span className="pill bg-wait-tint text-wait">⏳ Proof pending v{a.version}</span>
 }
 
 export function Money({ job }: { job: Job }) {
-  return Number(job.balance) > 0 ? <span className="pill bg-stop text-white">BALANCE DUE: {inr(job.balance)}</span> : <span className="pill bg-go text-white">PAID IN FULL</span>
+  return Number(job.balance) > 0 ? <span className="pill bg-stop-fill font-semibold text-white">BALANCE DUE: {inr(job.balance)}</span> : <span className="pill bg-go-fill font-semibold text-white">PAID IN FULL</span>
 }
 
 function Card({ job, lifted, onOpen }: { job: Job; lifted?: boolean; onOpen?: () => void }) {
-  return <article className={`rounded-md border border-slate-300 bg-white p-3 ${lifted ? 'rotate-1 shadow-xl' : 'hover:border-slate-600'}`}>
-    <div className="mb-1.5 flex items-center justify-between gap-2 text-sm"><span className="font-bold tabular-nums">{job.number}</span>
-      {job.machine && <span className="text-quiet">{MACHINES[job.machine]}</span>}</div>
-    <button className="block w-full text-left leading-snug font-semibold hover:underline" onClick={onOpen}>{job.title}</button>
-    <p className="mb-2 text-sm text-quiet">{job.customer.company_name || job.customer.name}{job.quantity > 1 && `, ${job.quantity} pcs`}</p>
-    <div className="flex flex-wrap gap-1.5"><Deadline iso={job.due_at} done={job.status === 'ready_pickup'} /><Approval job={job} /><Money job={job} /></div>
+  return <article className={`relative rounded-lg bg-surface p-3 transition-[box-shadow,transform] duration-150 ${lifted ? 'rotate-1 cursor-grabbing shadow-lift' : 'shadow-card hover:shadow-hover'}`}>
+    <button className="block w-full text-left leading-snug font-semibold text-pretty after:absolute after:inset-0 after:rounded-lg" title={job.due_at ? `Due ${when(job.due_at)}` : undefined} onClick={onOpen}>{job.title}</button>
+    <p className="mt-0.5 text-sm text-quiet">{job.customer.company_name || job.customer.name}{job.quantity > 1 && `, ${job.quantity} pcs`}</p>
+    <div className="my-2.5 flex flex-wrap gap-1.5"><Deadline iso={job.due_at} done={job.status === 'ready_pickup'} /><Approval job={job} /><Money job={job} /></div>
+    <p className="flex justify-between gap-2 text-[13px] text-quiet tabular-nums"><span>{job.number}</span>{job.machine && <span>{MACHINES[job.machine]}</span>}</p>
   </article>
 }

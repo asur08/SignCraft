@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, NavLink, Outlet, useOutletContext } from 'react-router-dom'
 import { Bell, IndianRupee, KanbanSquare, Layers, LogOut, MessageSquare, Settings as Cog, Users } from 'lucide-react'
 import { api, ApiError, when, type Me } from '../lib/api'
-import { Dialog, useAction } from './ui'
+import { Dialog, Empty, Loading, useAction } from './ui'
 
 const NAV = [
   { to: '/', label: 'Shop Floor Board', short: 'Board', icon: KanbanSquare },
@@ -18,7 +18,7 @@ export const useMe = () => useOutletContext<Me>()
 export default function Shell() {
   const qc = useQueryClient()
   const me = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/auth/me'), staleTime: 60000 })
-  if (me.isLoading) return <p className="p-6 text-quiet" role="status">Loading</p>
+  if (me.isLoading) return <Loading />
   if (me.error instanceof ApiError && me.error.status === 401) return <Navigate to="/login" replace />
   if (!me.data) return <div className="p-6"><p className="mb-3">{me.error?.message}</p><button className="btn" onClick={() => me.refetch()}>Try again</button></div>
   const { user, tenant } = me.data
@@ -26,30 +26,32 @@ export default function Shell() {
   const logout = async () => { await api('/auth/logout', { json: {} }).catch(() => {}); qc.clear(); location.href = '/login' }
 
   return <div className="flex min-h-dvh flex-col md:flex-row">
-    <aside className="flex shrink-0 flex-col border-b border-rule bg-white md:sticky md:top-0 md:h-dvh md:w-60 md:border-r md:border-b-0">
-      <div className="flex items-center gap-3 px-4 py-3 md:py-5">
-        <Mark /><div className="min-w-0 flex-1"><p className="font-bold">SignCraft</p><p className="truncate text-sm text-quiet" title={tenant.name}>{tenant.name}</p></div>
+    <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-raised focus:p-3 focus:shadow-lift">Skip to content</a>
+    <aside className="flex shrink-0 flex-col md:sticky md:top-0 md:h-dvh md:w-[16.5rem] md:border-r md:border-rule">
+      <div className="flex items-center gap-3 px-4 pt-3 md:px-5 md:pt-7 md:pb-5">
+        <Mark /><div className="min-w-0 flex-1 leading-tight"><p className="text-base font-semibold tracking-tight">SignCraft</p><p className="truncate text-sm text-quiet" title={tenant.name}>{tenant.name}</p></div>
         <span className="md:hidden"><Alerts /></span>
-        <button className="btn min-w-11 border-transparent px-2 md:hidden" onClick={logout} aria-label="Log out"><LogOut size={18} /></button>
+        <button className="btn btn-icon md:hidden" onClick={logout} aria-label="Log out"><LogOut size={19} /></button>
       </div>
-      <nav aria-label="Main" className="flex overflow-x-auto px-2 pb-2 md:flex-1 md:flex-col md:gap-1">
+      {/* Fixed on phones, so the aside above must not use backdrop-filter. */}
+      <nav aria-label="Main" className="tabs fixed inset-x-0 bottom-0 z-20 flex h-(--tabs) border-t border-rule pb-[env(safe-area-inset-bottom)] md:static md:h-auto md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:border-0 md:px-3 md:pb-0">
         {links.map(({ to, label, short, icon: Icon }) =>
           <NavLink key={to} to={to} end={to === '/'} aria-label={label}
-            className={({ isActive }) => `flex min-h-11 shrink-0 items-center gap-3 rounded-md px-3 py-1.5 leading-tight ${isActive ? 'bg-ink font-semibold text-white' : 'hover:bg-bench'}`}>
-            <Icon size={18} className="shrink-0" /><span className="hidden md:inline">{label}</span><span className="md:hidden">{short}</span>
+            className={({ isActive }) => `flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium md:min-h-11 md:flex-none md:flex-row md:justify-start md:gap-3 md:px-3 md:text-sm ${isActive ? 'text-accent md:bg-fill md:font-semibold md:text-ink' : 'text-quiet md:text-ink md:hover:bg-fill'}`}>
+            <Icon size={20} strokeWidth={1.8} className="shrink-0 md:text-accent" /><span className="hidden truncate md:inline">{label}</span><span className="md:hidden">{short}</span>
           </NavLink>)}
       </nav>
-      <div className="hidden items-center gap-1 border-t border-rule p-3 md:flex">
-        <span className="min-w-0 flex-1 truncate text-sm">{user.name}</span><Alerts />
-        <button className="btn min-w-11 border-transparent px-2" onClick={logout} aria-label="Log out"><LogOut size={18} /></button>
+      <div className="mx-3 hidden items-center border-t border-rule py-3 pl-3 md:flex">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{user.name}</span><Alerts />
+        <button className="btn btn-icon" onClick={logout} aria-label="Log out"><LogOut size={18} /></button>
       </div>
     </aside>
-    <main className="min-w-0 flex-1"><Outlet context={me.data} /></main>
+    <main id="main" className="min-w-0 flex-1 pb-(--tabs)"><Outlet context={me.data} /></main>
   </div>
 }
 
-export function Mark() {
-  return <svg viewBox="0 0 4 4" width="30" height="30" aria-hidden="true"><path fill="#0091c8" d="M0 0h2v2H0z" /><path fill="#d6246e" d="M2 0h2v2H2z" /><path fill="#f2b705" d="M0 2h2v2H0z" /><path fill="#16202b" d="M2 2h2v2H2z" /></svg>
+export function Mark({ size = 32 }: { size?: number }) {
+  return <svg viewBox="0 0 4 4" width={size} height={size} className="shrink-0 overflow-hidden rounded-[24%]" aria-hidden="true"><path fill="#0091c8" d="M0 0h2v2H0z" /><path fill="#d6246e" d="M2 0h2v2H2z" /><path fill="#f2b705" d="M0 2h2v2H0z" /><path className="fill-ink" d="M2 2h2v2H2z" /></svg>
 }
 
 type Note = { id: string; kind: string; title: string; body: string; read: boolean; at: string }
@@ -58,12 +60,12 @@ function Alerts() {
   const q = useQuery({ queryKey: ['notes'], queryFn: () => api<Note[]>('/notifications'), refetchInterval: 15000 })
   const unread = q.data?.filter(n => !n.read).length ?? 0
   return <>
-    <button className="btn relative min-w-11 border-transparent px-2" aria-label={`Alerts, ${unread} unread`} onClick={() => setOpen(true)}><Bell size={18} />
-      {unread > 0 && <span className="absolute top-0.5 right-0 rounded-full bg-stop px-1.5 text-xs font-bold text-white">{unread}</span>}</button>
+    <button className="btn btn-icon" aria-label={`Alerts, ${unread} unread`} onClick={() => setOpen(true)}><Bell size={18} />
+      {unread > 0 && <span className="absolute top-0.5 right-0 rounded-full bg-stop-fill px-1.5 text-xs font-semibold text-white">{unread}</span>}</button>
     {open && <Dialog title="Alerts" onClose={() => setOpen(false)}>
       {unread > 0 && <button className="btn mb-4" onClick={() => run(() => api('/notifications/read', { json: {} }))}>Mark all as read</button>}
-      {!q.data?.length && <p>No alerts yet. New orders, payments and change requests show up here.</p>}
-      <ul className="divide-y divide-rule">{q.data?.map(n => <li key={n.id} className="py-3"><p className={n.read ? '' : 'font-bold'}>{n.title}</p>
+      {!q.data?.length && <Empty icon={Bell}>No alerts yet. New orders, payments and change requests show up here.</Empty>}
+      <ul className="divide-y divide-rule">{q.data?.map(n => <li key={n.id} className="py-3"><p className={n.read ? '' : 'font-semibold'}>{n.title}</p>
         {n.body && <p>{n.body}</p>}<p className="text-sm text-quiet">{when(n.at)}</p></li>)}</ul>
     </Dialog>}
   </>

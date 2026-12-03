@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { X } from 'lucide-react'
+import { X, type LucideIcon } from 'lucide-react'
 
 const ToastCtx = createContext<(msg: string, bad?: boolean) => void>(() => {})
 export const useToast = () => useContext(ToastCtx)
@@ -16,8 +16,8 @@ export function Toasts({ children }: { children: ReactNode }) {
     setTimeout(() => setList(l => l.filter(t => t.id !== id)), bad ? 8000 : 4500)
   }, [])
   return <ToastCtx.Provider value={push}>{children}
-    <div ref={box} popover="manual" role="status" className="fixed inset-auto bottom-4 left-1/2 w-[min(92vw,30rem)] -translate-x-1/2 space-y-2 bg-transparent">
-      {list.map(t => <p key={t.id} className={`rounded-md px-4 py-3 font-medium text-white shadow-lg ${t.bad ? 'bg-stop' : 'bg-ink'}`}>{t.msg}</p>)}
+    <div ref={box} popover="manual" role="status" className="fixed inset-auto bottom-[calc(var(--tabs)+1rem)] left-1/2 w-[min(92vw,30rem)] -translate-x-1/2 space-y-2 bg-transparent">
+      {list.map(t => <p key={t.id} className={`rounded-lg px-4 py-3 font-medium text-white shadow-lift ${t.bad ? 'bg-stop-fill' : 'bg-[#3a3a3c]'}`}>{t.msg}</p>)}
     </div>
   </ToastCtx.Provider>
 }
@@ -41,19 +41,18 @@ export function useAction() {
 export function Dialog({ title, onClose, children, side }: { title: string; onClose: () => void; children: ReactNode; side?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal() }, [])
-  return <dialog ref={ref} onClose={onClose} onMouseDown={e => e.target === ref.current && ref.current?.close()} aria-label={title}
-    className={`bg-white p-0 text-ink backdrop:bg-slate-900/40 ${side ? 'm-0 ml-auto h-dvh max-h-dvh w-[min(100vw,36rem)] max-w-none' : 'm-auto max-h-[92dvh] w-[min(94vw,38rem)] rounded-lg'}`}>
-    <header className="sticky top-0 z-10 flex items-center justify-between border-b border-rule bg-white px-5 py-3">
+  return <dialog ref={ref} onClose={onClose} onMouseDown={e => e.target === ref.current && ref.current?.close()} aria-label={title} className={`sheet ${side ? 'sheet-side' : ''}`}>
+    <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-rule py-2 pr-3 pl-5">
       <h2>{title}</h2>
-      <button className="btn min-w-11 border-transparent px-2" aria-label="Close" onClick={() => ref.current?.close()}><X size={20} /></button>
+      <button className="btn btn-icon" aria-label="Close" onClick={() => ref.current?.close()}><span className="grid size-8 place-items-center rounded-full bg-fill"><X size={17} /></span></button>
     </header>
     <div className="p-5">{children}</div>
   </dialog>
 }
 
 export function Field({ label, hint, children, className = '' }: { label: string; hint?: string; children: ReactNode; className?: string }) {
-  return <label className={`block ${className}`}><span className="mb-1 block text-sm font-semibold">{label}</span>{children}
-    {hint && <span className="mt-1 block text-sm text-quiet">{hint}</span>}</label>
+  return <label className={`block ${className}`}><span className="mb-1.5 block text-sm font-medium">{label}</span>{children}
+    {hint && <span className="hint mt-1.5 block text-sm text-quiet">{hint}</span>}</label>
 }
 
 export function Select({ options, empty, ...p }: { options: Record<string, string>; empty?: string } & React.SelectHTMLAttributes<HTMLSelectElement>) {
@@ -61,9 +60,22 @@ export function Select({ options, empty, ...p }: { options: Record<string, strin
     {Object.entries(options).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
 }
 
+export function Loading() {
+  return <div role="status" className="grid gap-3 p-6"><span className="sr-only">Loading</span>
+    {['w-1/3', 'w-full', 'w-2/3'].map(w => <i key={w} className={`block h-5 animate-pulse rounded-md bg-fill ${w}`} />)}</div>
+}
+
+export function Empty({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return <div className="grid justify-items-center gap-3 px-4 py-10 text-center text-quiet"><Icon size={34} strokeWidth={1.5} /><div className="max-w-sm text-pretty">{children}</div></div>
+}
+
 export function State({ q, children }: { q: { isLoading: boolean; error: unknown; refetch: () => void }; children: ReactNode }) {
-  if (q.isLoading) return <p className="p-6 text-quiet" role="status">Loading</p>
-  if (q.error) return <div className="panel m-4"><p className="mb-3">{(q.error as Error).message}</p><button className="btn" onClick={() => q.refetch()}>Try again</button></div>
+  if (q.isLoading) return <Loading />
+  if (q.error) return <div role="alert" className="panel m-4"><p className="mb-3">{(q.error as Error).message}</p><button className="btn" onClick={() => q.refetch()}>Try again</button></div>
   return <>{children}</>
+}
+/** Customer-page header. The shop's own colour is a band, never behind text, so pale colours stay readable. */
+export function Brand({ tenant, title, detail }: { tenant: { name: string; color: string }; title: string; detail: string }) {
+  return <header><div className="h-2" style={{ background: tenant.color }} /><div className="px-4 pt-4 pb-4 sm:px-6"><p className="text-sm font-medium text-quiet">{tenant.name}</p><h1 className="mt-0.5 text-2xl">{title}</h1><p className="text-quiet">{detail}</p></div></header>
 }
 export const formObject = (f: HTMLFormElement) => Object.fromEntries(new FormData(f)) as Record<string, string>

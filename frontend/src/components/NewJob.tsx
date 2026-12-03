@@ -35,26 +35,31 @@ export default function NewJob({ onClose }: { onClose: () => void }) {
     if (job) onClose()
   }
   return <Dialog title="New job" onClose={onClose}>
-    <div className="mb-5 rounded-md bg-bench p-3">
-      <Field label="Paste a WhatsApp message, or say the order"><textarea className="field" rows={2} value={paste} onChange={e => setPaste(e.target.value)}
+    <div className="mb-6 rounded-lg bg-bench p-4">
+      <Field label="Paste a WhatsApp message, or say the order"><textarea className="field" rows={4} value={paste} onChange={e => setPaste(e.target.value)}
         placeholder="Rotary Club Cochin, 25 wooden mementos 8 inch, total 8500, advance 3000 gpay, delivery Saturday 4pm" /></Field>
-      <div className="mt-2 flex gap-2"><button className="btn" disabled={!paste.trim() || busy} onClick={fill}><Wand2 size={17} />Fill the form</button>
-        <button className="btn" aria-pressed={listening} onClick={dictate}><Mic size={17} />{listening ? 'Stop' : 'Dictate'}</button></div>
+      <div className="mt-3 flex gap-2"><button className="btn" disabled={!paste.trim() || busy} onClick={fill}><Wand2 size={17} />Fill the form</button>
+        <button className="btn" aria-pressed={listening} onClick={dictate}><Mic size={17} className={listening ? 'text-stop' : ''} />{listening ? 'Stop' : 'Dictate'}</button></div>
     </div>
-    <form onSubmit={save} className="grid gap-4 sm:grid-cols-2">
-      <Field label="Customer name"><input className="field" required {...on('customer_name')} /></Field>
-      <Field label="WhatsApp number"><input className="field" type="tel" required {...on('phone')} placeholder="98470 12345" /></Field>
-      <Field label="Job title" className="sm:col-span-2"><input className="field" required {...on('title')} /></Field>
-      <Field label="Category"><Select required empty="Choose one" options={CATEGORIES} {...on('category')} /></Field>
-      <Field label="Quantity"><input className="field" type="number" min={1} required {...on('quantity')} /></Field>
-      <Field label="Machine"><Select name="machine" empty="Decide later" options={MACHINES} /></Field>
-      <Field label="Delivery"><input className="field" type="datetime-local" {...on('due_at')} /></Field>
-      <Field label="Specs and notes" className="sm:col-span-2"><textarea className="field" rows={2} {...on('specifications')} /></Field>
-      <Field label="Total amount, with GST"><input className="field" type="number" min={0} step="0.01" required {...on('total_amount')} /></Field>
-      <Field label="GST included"><Select name="gst_percent" defaultValue="18" options={{ 0: '0%', 5: '5%', 12: '12%', 18: '18%' }} /></Field>
-      <Field label="Advance paid"><input className="field" type="number" min={0} step="0.01" {...on('advance_paid')} /></Field>
-      <Field label="Paid by"><Select required={Number(v.advance_paid) > 0} empty="Choose one" options={MODES} {...on('payment_mode')} /></Field>
-      <button className="btn btn-main sm:col-span-2" disabled={busy}>Create job card</button>
+    <form onSubmit={save} className="grid gap-7">
+      <Group title="Customer">
+        <Field label="Customer name"><input className="field" required {...on('customer_name')} /></Field>
+        <Field label="WhatsApp number"><input className="field" type="tel" required {...on('phone')} placeholder="98470 12345" /></Field></Group>
+      <Group title="Job">
+        <Field label="Job title" className="sm:col-span-2"><input className="field" required {...on('title')} /></Field>
+        <Field label="Category"><Select required empty="Choose one" options={CATEGORIES} {...on('category')} /></Field>
+        <Field label="Quantity"><input className="field" type="number" min={1} required {...on('quantity')} /></Field>
+        <Field label="Machine"><Select name="machine" empty="Decide later" options={MACHINES} /></Field>
+        <Field label="Delivery"><input className="field" type="datetime-local" {...on('due_at')} /></Field>
+        <Field label="Specs and notes" className="sm:col-span-2"><textarea className="field" rows={2} {...on('specifications')} /></Field></Group>
+      <Group title="Money">
+        <Field label="Total amount, with GST"><input className="field" type="number" min={0} step="0.01" required {...on('total_amount')} /></Field>
+        <Field label="GST included"><Select name="gst_percent" defaultValue="18" options={{ 0: '0%', 5: '5%', 12: '12%', 18: '18%' }} /></Field>
+        <Field label="Advance paid"><input className="field" type="number" min={0} step="0.01" {...on('advance_paid')} /></Field>
+        <Field label="Paid by"><Select required={Number(v.advance_paid) > 0} empty="Choose one" options={MODES} {...on('payment_mode')} /></Field></Group>
+      <button className="btn btn-main min-h-12" disabled={busy}>Create job card</button>
     </form>
   </Dialog>
 }
+const Group = ({ title, children }: { title: string; children: React.ReactNode }) =>
+  <fieldset className="grid gap-4 sm:grid-cols-2"><legend className="mb-3 text-[17px] font-semibold tracking-tight">{title}</legend>{children}</fieldset>
