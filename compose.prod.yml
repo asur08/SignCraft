@@ -1,0 +1,54 @@
+# Production stack for one server. Start it with scripts/deploy.sh.
+name: signcraft-prod # not the dev project's name, so the two never share a database volume
+
+x-common: &common
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+services:
+  db:
+    <<: *common
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: signcraft
+      POSTGRES_DB: signcraft
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: pg_isready -U signcraft -h 127.0.0.1
+      interval: 5s
+      retries: 12
+
+  app:
+    <<: *common
+    build: .
+    image: signcraft-app
+    env_file: .env.production
+    environment:
+      DATABASE_URL: postgresql+psycopg://signcraft:${POSTGRES_PASSWORD:?}@db:5432/signcraft
+      PUBLIC_BASE_URL: https://${SITE_DOMAIN:?}
+      INTEGRATION_MODE: live
+      TRUSTED_PROXY_HOPS: "1"
+    volumes: ["files:/app/storage"]
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck:
+      test: python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+      interval: 10s
+      retries: 6
+      start_period: 60s
+
+  web:
+    <<: *common
+    image: caddy:2-alpine
+    environment: { SITE_DOMAIN: "${SITE_DOMAIN:?}" }
+    # IPv4 only: Docker hides the visitor's address on IPv6, and proof approvals record it
+    ports: ["0.0.0.0:80:80", "0.0.0.0:443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: { app: { condition: service_healthy } }
+
+volumes:
+  pgdata:
+  files:
+  caddy:
