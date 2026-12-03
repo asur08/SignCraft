@@ -15,6 +15,8 @@ The demo GSTIN, UPI ID, customers and review link are placeholders.
 
 ## Hosting
 
+**Hostinger VPS:** follow [docs/HOSTINGER.md](docs/HOSTINGER.md). For any other host:
+
 `docker build -t signcraft .` makes one image that serves the website and the API on `$PORT` (8000).
 It runs database migrations, then starts. Put HTTPS in front of it and set these values (all are listed in `.env.example`):
 

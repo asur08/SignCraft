@@ -11,3 +11,4 @@ storage/*
 .coverage
 graphify-out/
 *.tsbuildinfo
+.env.production*
