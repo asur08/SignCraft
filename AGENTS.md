@@ -11,7 +11,7 @@ Multi-tenant B2B SaaS for Indian print, signage, trophy, UV and laser studios.
 1. Every table except `tenants` inherits `TenantScoped` (`tenant_id`, indexed FK).
 2. Queries run inside `tenant_scope(tenant_id)`. The ORM hook adds the filter and raises
    `TenantContextMissing` when there is no scope. Cross-tenant access needs `system_scope()`
-   and is allowed only for login, webhook slug lookup, proof-token lookup and the worker.
+   and is allowed only for login, webhook and order-form slug lookup, proof-token lookup and the worker.
 3. Parent links use composite foreign keys `(tenant_id, parent_id)`; Postgres itself rejects
    a row that points at another tenant.
 4. Never use `session.get`, raw SQL or bulk update/delete on tenant tables in request code.

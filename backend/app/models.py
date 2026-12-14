@@ -18,6 +18,8 @@ CATEGORIES = ("flex_signage", "trophies_mementos", "uv_gifts", "laser_cutting", 
 PRICING_TYPES = ("per_sqft", "tiered_unit", "sheet_laser", "custom_quote")
 ROLES = ("owner", "designer", "counter_staff", "machine_operator")
 MACHINE_TAGS = ("laser", "uv_print", "flex_eco", "framing")
+QUOTE_SOURCES = ("whatsapp_bot", "counter", "enquiry_form")
+ENQUIRY_STATUSES = ("new", "quoted", "closed")
 
 
 def utcnow() -> datetime:
@@ -148,7 +150,7 @@ class Quote(TenantScoped, Base):
     __table_args__ = (
         own_key(), UniqueConstraint("tenant_id", "quote_number"), parent("customer_id", "customers"),
         one_of("status", ("draft", "sent", "converted", "expired")),
-        one_of("source", ("whatsapp_bot", "counter")),
+        one_of("source", QUOTE_SOURCES),
     )
 
 
@@ -287,3 +289,32 @@ class BackgroundTask(TenantScoped, Base):
     __table_args__ = (Index("ix_tasks_due", "run_at", postgresql_where=text("status = 'queued'")),
                       Index("ix_tasks_review", "tenant_id", text("(payload_json ->> 'job_id')"), unique=True,
                             postgresql_where=text("kind = 'review_request'")))
+
+
+class Enquiry(TenantScoped, Base):
+    """A customer's request from the shop's public order form. No price until staff turn it into a quote."""
+    __tablename__ = "enquiries"
+    customer_name: Mapped[str] = mapped_column(String(120))
+    phone: Mapped[str] = mapped_column(String(20))
+    category: Mapped[str | None] = mapped_column(String(40))
+    item_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    item_name: Mapped[str] = mapped_column(String(160), default="")  # as the customer saw it
+    width: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    height: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    unit: Mapped[str] = mapped_column(String(10), default="")
+    size: Mapped[str] = mapped_column(String(60), default="")
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[str] = mapped_column(Text, default="")
+    attachment_url: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(20), default="new")
+    quote_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    client_ip: Mapped[str] = mapped_column(String(64), default="")
+    __table_args__ = (
+        own_key(), parent("item_id", "rate_card_items"), parent("quote_id", "quotes"),
+        one_of("status", ENQUIRY_STATUSES),
+        CheckConstraint("category IS NULL OR category IN (" + ", ".join(repr(c) for c in CATEGORIES) + ")",
+                        name="ck_category"),
+        Index("ix_enquiries_inbox", "tenant_id", "status", "created_at"),
+        Index("ix_enquiries_phone", "tenant_id", "phone", "created_at"),
+    )

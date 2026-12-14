@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, day } from '../lib/api'
 import { Dialog, Field, formObject, Select, State, useAction } from '../components/ui'
+import { ShareOrderForm } from '../components/Enquiries'
 
 const ROLES = { owner: 'Owner', designer: 'Designer', counter_staff: 'Counter staff', machine_operator: 'Machine operator' }
 const SHOP: [string, string, string?][] = [['name', 'Business name'], ['tagline', 'Tagline'], ['owner_name', 'Owner'], ['phone', 'Phone'], ['email', 'Email', 'email'], ['address', 'Address'], ['shop_hours', 'Shop hours'], ['gstin', 'GSTIN'], ['upi_id', 'UPI ID'],
@@ -10,12 +11,12 @@ const KEYS: [string, [string, string, boolean][]][] = [
   ['WhatsApp Cloud API', [['whatsapp_phone_number_id', 'Phone number ID', false], ['whatsapp_access_token', 'Access token', true], ['whatsapp_app_secret', 'App secret', true], ['whatsapp_verify_token', 'Verify token', true]]],
   ['Razorpay', [['razorpay_key_id', 'Key ID', false], ['razorpay_key_secret', 'Key secret', true], ['razorpay_webhook_secret', 'Webhook secret', true]]]]
 
-const SECTIONS = [['shop', 'Your shop'], ['whatsapp', 'WhatsApp'], ['razorpay', 'Razorpay'], ['staff', 'Staff'], ['plan', 'Plan']]
+const SECTIONS = [['shop', 'Your shop'], ['order', 'Order form'], ['whatsapp', 'WhatsApp'], ['razorpay', 'Razorpay'], ['staff', 'Staff'], ['plan', 'Plan']]
 type User = { id: string; name: string; email: string; role: string; active: boolean; you: boolean }
 
 export default function Settings() {
   const q = useQuery({ queryKey: ['settings'], queryFn: () => api('/settings') }), users = useQuery({ queryKey: ['users'], queryFn: () => api('/users') })
-  const { run, busy } = useAction(), s = q.data
+  const { run, busy } = useAction(), s = q.data, [sharing, setSharing] = useState(false)
   const save = (e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); const f = e.currentTarget, json: Record<string, unknown> = formObject(f); if (f.id === 'shop') json.gst_composition = json.gst_composition === 'on'; run(() => api('/settings', { method: 'PUT', json }), 'Settings saved').then(ok => ok && f.querySelectorAll<HTMLInputElement>('[type=password]').forEach(i => { i.value = '' })) }
   const plan = async (p: string) => { const r = await run(() => api('/billing/subscribe', { json: { plan: p } }), 'Subscription started. Your plan changes once payment is confirmed.'); if (r?.url) location.href = r.url }
   return <div className="page ml-0 max-w-5xl"><h1 className="mb-5">Agency settings</h1><State q={q}>{s && <div className="grid items-start gap-6 md:grid-cols-[10rem_minmax(0,1fr)]">
@@ -25,6 +26,7 @@ export default function Settings() {
       <p className="mt-3 text-sm text-quiet">Not registered for GST? Leave GSTIN empty. Most shops with sales under ₹40 lakh a year don't need it. Quotes then add no GST and bills are plain bills.</p>
       <label className="mt-3 flex items-center gap-3"><input type="checkbox" name="gst_composition" className="switch" defaultChecked={s.gst_composition} />Our GSTIN is under the composition scheme (we can't charge GST, so bills are bills of supply)</label>
       <button className="btn btn-main mt-4" disabled={busy}>Save shop details</button></form>
+    <section id="order" className="scroll-mt-6"><h2 className="mb-3">Online order form</h2><div className="panel flex flex-wrap items-center justify-between gap-3"><p>Share one link or QR code. Customers pick from your rate card and their request lands on your board.</p><button className="btn" onClick={() => setSharing(true)}>Get link and QR code</button></div>{sharing && <ShareOrderForm onClose={() => setSharing(false)} />}</section>
     {KEYS.map(([title, fields], i) => <form key={title} id={i ? 'razorpay' : 'whatsapp'} className="scroll-mt-6" onSubmit={save}><h2 className="mb-1">{title}</h2><p className="mb-3 text-sm break-all text-quiet">Webhook address: {title.startsWith('W') ? s.webhooks.whatsapp : s.webhooks.razorpay}</p>
       <div className="group-list">{fields.map(([k, l, secret]) => <Field key={k} label={l} className="row">{secret ? <input className="field" type="password" name={k} autoComplete="off" placeholder={s.secrets[k] ? 'Saved. Type to replace.' : 'Not set'} /> : <input className="field" name={k} defaultValue={s[k]} />}</Field>)}</div><button className="btn mt-4" disabled={busy}>Save {title} keys</button></form>)}
     <section id="staff" className="scroll-mt-6"><h2 className="mb-3">Staff</h2><ul className="group-list mb-4">{users.data?.map((u: User) => <StaffRow key={u.id} u={u} />)}</ul>
