@@ -72,7 +72,7 @@ function Calculator() {
       {a.name.replace(/_/g, ' ')}, {inr(a.rate)} per {a.per}</label>)}
     {ready && price.error && <p role="alert" className="text-stop">{price.error.message}</p>}
     {p?.requires_site_visit && <p className="rounded-md bg-stop-tint p-4 font-semibold text-stop">Hot Custom Lead — Site Visit Required</p>}
-    {p && !p.requires_site_visit && <><div className="rounded-lg bg-bench p-4 tabular-nums"><p className="text-4xl font-semibold tracking-tight">{inr(p.total_amount)}</p><p className="mt-1 text-quiet">{inr(p.subtotal)} + {inr(p.gst_amount)} GST</p><p className="mt-2 text-sm text-quiet">{p.lines[0].detail}</p></div>
+    {p && !p.requires_site_visit && <><div className="rounded-lg bg-bench p-4 tabular-nums"><p className="text-4xl font-semibold tracking-tight">{inr(p.total_amount)}</p>{Number(p.gst_amount) > 0 && <p className="mt-1 text-quiet">{inr(p.subtotal)} + {inr(p.gst_amount)} GST</p>}<p className="mt-2 text-sm text-quiet">{p.lines[0].detail}</p></div>
       <div className="grid grid-cols-2 gap-2"><Field label="Customer"><input className="field" value={who.customer_name} onChange={e => setWho({ ...who, customer_name: e.target.value })} /></Field><Field label="WhatsApp"><input className="field" type="tel" value={who.phone} onChange={e => setWho({ ...who, phone: e.target.value })} /></Field></div>
       <div className="flex gap-2"><button className="btn flex-1" disabled={busy || !who.phone || !who.customer_name} onClick={() => save(false)}>Save estimate</button><button className="btn btn-main flex-1" disabled={busy || !who.phone || !who.customer_name} onClick={() => save(true)}>Send on WhatsApp</button></div></>}
   </section>

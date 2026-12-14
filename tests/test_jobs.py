@@ -59,7 +59,7 @@ def test_delivery_gate_then_invoice_and_delayed_review(mcs, new_job):
     assert mcs.get(f"/jobs/{j['id']}")["status"] == "new"
     mcs.post(move, {"status": "delivered", "settlement": {"mode": "iou"}}, 400)
     j = mcs.post(move, {"status": "delivered", "settlement": {"mode": "cash"}})
-    assert j["balance"] == "0.00" and j["invoice_number"].startswith("INV-")
+    assert j["balance"] == "0.00" and j["invoice_number"].startswith("INV/20")
     assert mcs.client.get(j["invoice"]).data.startswith(b"%PDF")
     assert not any("review" in m for m in thread(mcs, "+919895000003"))  # waits two hours
     mcs.post("/sandbox/run-tasks")

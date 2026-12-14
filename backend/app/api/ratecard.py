@@ -5,6 +5,7 @@ from ..db import db
 from ..engines import pricing
 from ..errors import AppError
 from ..models import CATEGORIES, PRICING_TYPES, RateCardItem
+from ..services.gst import hsn_code
 from ..services.jobs import find
 from .common import body, ok, roles, text
 
@@ -16,7 +17,7 @@ def item_json(i):
     return {"id": str(i.id), "category": i.category, "name": i.name, "pricing_type": i.pricing_type,
             "base_rate": i.base_rate, "min_units": i.min_chargeable_units, "multiplier": i.material_multiplier,
             "setup_fee": i.setup_fee, "tiers": i.tier_json, "addons": i.addons_json, "gst_percent": i.gst_percent,
-            "is_active": i.is_active}
+            "hsn_code": i.hsn_code, "is_active": i.is_active}
 
 
 def _tiers(kind: str, raw) -> dict:
@@ -71,6 +72,7 @@ def _apply(item: RateCardItem, d: dict) -> None:
     if str(gst.normalize().to_integral_value()) not in GST_RATES or gst != gst.to_integral_value():
         raise AppError("GST must be 0, 5, 12 or 18.")
     item.gst_percent = gst
+    item.hsn_code = hsn_code(d.get("hsn_code"))
     item.base_rate = pricing.num(d.get("base_rate") or 0, "Rate")
     item.min_chargeable_units = pricing.num(d.get("min_units") or 0, "Minimum")
     item.material_multiplier = pricing.num(d.get("multiplier") or 1, "Multiplier", strict=True)

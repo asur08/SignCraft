@@ -1,4 +1,5 @@
 import re
+from datetime import timedelta
 
 from flask import Blueprint, current_app, g, session
 from sqlalchemy import select
@@ -6,7 +7,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..db import db, system_scope
 from ..errors import AppError
-from ..models import Tenant, User
+from ..models import Tenant, User, utcnow
+from ..services import gst as tax
 from .common import body, limiter, ok, text
 
 bp = Blueprint("auth", __name__)
@@ -19,11 +21,18 @@ def health():
     return ok({"status": "up"})
 
 
+def trial_over(tenant) -> bool:
+    """A shop on the free trial past its end date can still look, but not change anything, until it buys a plan."""
+    return tenant.subscription_plan == "trial" and tenant.trial_ends_at is not None and tenant.trial_ends_at <= utcnow()
+
+
 def me_json(user, tenant):
     cfg = current_app.config["SC"]
+    ends = tenant.trial_ends_at if tenant.subscription_plan == "trial" else None
     return {"user": {"id": str(user.id), "name": user.name, "email": user.email, "role": user.role},
             "tenant": {"id": str(tenant.id), "name": tenant.name, "slug": tenant.slug, "color": tenant.primary_color,
-                       "plan": tenant.subscription_plan},
+                       "plan": tenant.subscription_plan, "charges_gst": tax.charges_gst(tenant),
+                       "trial_ends_at": ends.isoformat() if ends else None, "trial_over": trial_over(tenant)},
             "sandbox": cfg.is_sandbox and not cfg.is_prod}
 
 
@@ -31,6 +40,14 @@ def _start(user):
     session.clear()
     session.permanent = True
     session["uid"] = str(user.id)
+    session["sv"] = user.session_version
+
+
+def check_password(value) -> str:
+    password = str(value or "")
+    if not 10 <= len(password) <= 200:
+        raise AppError("Use a password of at least 10 characters.")
+    return password
 
 
 @bp.post("/auth/login")
@@ -43,6 +60,8 @@ def login():
     valid = check_password_hash(row[0].password_hash if row else DUMMY_HASH, str(data.get("password", ""))[:200])
     if not row or not valid or not row[1].is_active:
         raise AppError("Email or password is wrong.", 401, "BAD_LOGIN")
+    if not row[0].is_active:
+        raise AppError("This account is switched off. Ask the shop owner to turn it back on.", 403, "ACCOUNT_OFF")
     _start(row[0])
     return ok(me_json(*row))
 
@@ -54,11 +73,9 @@ def signup():
     data = body()
     name = text(data, "business", 160, "Enter your business name.")
     email = text(data, "email", 200, "Enter your email.").lower()
-    password = str(data.get("password", ""))
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise AppError("Enter a valid email.")
-    if not 10 <= len(password) <= 200:
-        raise AppError("Use a password of at least 10 characters.")
+    password = check_password(data.get("password"))
     stem = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "studio"
     with system_scope():
         if db.scalar(select(User.id).where(User.email == email)):
@@ -66,7 +83,8 @@ def signup():
         taken = set(db.scalars(select(Tenant.slug).where(Tenant.slug.like(f"{stem}%"))))
         slug = next(s for s in (stem, *(f"{stem}-{i}" for i in range(2, 9999))) if s not in taken)
         tenant = Tenant(name=name, slug=slug, owner_name=text(data, "owner", 120), email=email,
-                        phone=text(data, "phone", 20))
+                        phone=text(data, "phone", 20),
+                        trial_ends_at=utcnow() + timedelta(days=current_app.config["SC"].trial_days))
         db.add(tenant)
         db.flush()
         user = User(tenant_id=tenant.id, name=tenant.owner_name or name, email=email, role="owner",
@@ -86,3 +104,17 @@ def logout():
 @bp.get("/auth/me")
 def me():
     return ok(me_json(g.user, g.tenant))
+
+
+@bp.post("/auth/password")
+@limiter.limit("10/hour")
+def change_password():
+    """Change your own password. Every other device you are logged in on is logged out."""
+    data = body()
+    if not check_password_hash(g.user.password_hash, str(data.get("current_password", ""))[:200]):
+        raise AppError("Your current password is wrong.", 400, "BAD_PASSWORD")
+    g.user.password_hash = generate_password_hash(check_password(data.get("new_password")))
+    g.user.session_version = g.user.session_version + 1
+    db.commit()
+    session["sv"] = g.user.session_version
+    return ok()

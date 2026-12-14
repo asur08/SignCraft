@@ -2,13 +2,14 @@ import { useRef, useState } from 'react'
 import { Mic, Wand2 } from 'lucide-react'
 import { api, CATEGORIES, MACHINES, MODES } from '../lib/api'
 import { Dialog, Field, formObject, Select, useAction, useToast } from './ui'
+import { useMe } from './Shell'
 
 const BLANK = { customer_name: '', phone: '', title: '', category: '', quantity: '1', specifications: '', total_amount: '', advance_paid: '', payment_mode: '', due_at: '' }
 const localInput = (iso: string) => { const d = new Date(iso); return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) }
 
 export default function NewJob({ onClose }: { onClose: () => void }) {
   const [v, setV] = useState(BLANK), [paste, setPaste] = useState(''), [listening, setListening] = useState(false)
-  const { run, busy } = useAction(), toast = useToast(), rec = useRef<any>(null)
+  const { run, busy } = useAction(), toast = useToast(), rec = useRef<any>(null), gst = useMe().tenant.charges_gst
   const on = (k: keyof typeof BLANK) => ({ name: k, value: v[k], onChange: (e: any) => setV({ ...v, [k]: e.target.value }) })
   const fill = async () => {
     const r = await run(() => api('/jobs/smart-paste', { json: { text: paste } }))
@@ -53,8 +54,9 @@ export default function NewJob({ onClose }: { onClose: () => void }) {
         <Field label="Delivery"><input className="field" type="datetime-local" {...on('due_at')} /></Field>
         <Field label="Specs and notes" className="sm:col-span-2"><textarea className="field" rows={2} {...on('specifications')} /></Field></Group>
       <Group title="Money">
-        <Field label="Total amount, with GST"><input className="field" type="number" min={0} step="0.01" required {...on('total_amount')} /></Field>
-        <Field label="GST included"><Select name="gst_percent" defaultValue="18" options={{ 0: '0%', 5: '5%', 12: '12%', 18: '18%' }} /></Field>
+        <Field label={gst ? 'Total amount, with GST' : 'Total amount'}><input className="field" type="number" min={0} step="0.01" required {...on('total_amount')} /></Field>
+        {gst && <><Field label="GST included"><Select name="gst_percent" defaultValue="18" options={{ 0: '0%', 5: '5%', 12: '12%', 18: '18%' }} /></Field>
+          <Field label="HSN or SAC code" hint="Optional. Printed on the tax invoice."><input className="field" name="hsn_code" inputMode="numeric" pattern="\d{4}(\d{2}){0,2}" title="4, 6 or 8 digits" /></Field></>}
         <Field label="Advance paid"><input className="field" type="number" min={0} step="0.01" {...on('advance_paid')} /></Field>
         <Field label="Paid by"><Select required={Number(v.advance_paid) > 0} empty="Choose one" options={MODES} {...on('payment_mode')} /></Field></Group>
       <button className="btn btn-main min-h-12" disabled={busy}>Create job card</button>

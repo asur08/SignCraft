@@ -38,7 +38,7 @@ export const STAGES = [
   { id: 'ready_pickup', label: 'Ready for pickup', color: 'var(--stage-ready)' },
 ] as const
 
-export type Customer = { id: string; name: string; company_name: string; phone: string; email: string; gstin: string; total_orders: number; total_spend: string; outstanding?: string }
+export type Customer = { id: string; name: string; company_name: string; phone: string; email: string; gstin: string; address: string; state_code: string; total_orders: number; total_spend: string; outstanding?: string }
 export type Artwork = {
   id: string; version: number; status: 'pending' | 'approved' | 'changes_requested'; is_bulk: boolean; rows: number; proof_link: string
   proof_pdf: string; thumb: string; print_pdf: string; print_svg: string; approved_at: string | null; feedback: string; attachment: string
@@ -51,7 +51,22 @@ export type Job = {
 }
 export type RateItem = {
   id: string; category: string; name: string; pricing_type: string; base_rate: string; min_units: string; multiplier: string; setup_fee: string
-  tiers: any; addons: { name: string; rate: string; per: string }[]; gst_percent: string; is_active: boolean
+  tiers: any; addons: { name: string; rate: string; per: string }[]; gst_percent: string; hsn_code: string; is_active: boolean
 }
-export type Me = { user: { name: string; role: string; email: string }; tenant: { name: string; color: string; plan: string; slug: string }; sandbox: boolean }
+export type Me = {
+  user: { name: string; role: string; email: string }
+  tenant: { name: string; color: string; plan: string; slug: string; charges_gst: boolean; trial_ends_at: string | null; trial_over: boolean }
+  sandbox: boolean
+}
 export type Quote = { id: string; number: string; lines: any[]; subtotal: string; gst: string; total: string; pdf: string; status: string; source: string; created_at: string; customer: Customer }
+
+/** GST state codes (first two digits of a GSTIN), for the place of supply on bills. */
+export const STATES: Record<string, string> = {
+  '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi',
+  '08': 'Rajasthan', '09': 'Uttar Pradesh', '10': 'Bihar', '11': 'Sikkim', '12': 'Arunachal Pradesh', '13': 'Nagaland', '14': 'Manipur',
+  '15': 'Mizoram', '16': 'Tripura', '17': 'Meghalaya', '18': 'Assam', '19': 'West Bengal', '20': 'Jharkhand', '21': 'Odisha',
+  '22': 'Chhattisgarh', '23': 'Madhya Pradesh', '24': 'Gujarat', '26': 'Dadra and Nagar Haveli and Daman and Diu', '27': 'Maharashtra',
+  '29': 'Karnataka', '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu', '34': 'Puducherry', '35': 'Andaman and Nicobar Islands',
+  '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh', '97': 'Other Territory',
+}
+export const day = (iso?: string | null) => iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''

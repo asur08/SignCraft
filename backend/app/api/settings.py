@@ -1,6 +1,6 @@
 import re
 
-from flask import Blueprint, current_app, g
+from flask import Blueprint, current_app, g, session
 from sqlalchemy import select
 from werkzeug.security import generate_password_hash
 
@@ -9,7 +9,9 @@ from ..errors import AppError
 from ..models import ROLES, User
 from ..services import razorpay, whatsapp
 from ..services.security import encrypt
-from .common import body, ok, roles, text
+from ..services.jobs import find
+from .auth import check_password
+from .common import body, iso, ok, roles, text
 from .customers import gstin
 
 bp = Blueprint("settings", __name__)
@@ -22,8 +24,9 @@ SECRETS = ("whatsapp_access_token", "whatsapp_app_secret", "whatsapp_verify_toke
 
 def settings_json(t):
     base = current_app.config["SC"].public_base_url
-    return {**{k: getattr(t, k) for k in (*PLAIN, *URLS, "gstin", "primary_color", "slug", "subscription_plan",
-                                          "subscription_status")},
+    return {**{k: getattr(t, k) for k in (*PLAIN, *URLS, "gstin", "gst_composition", "primary_color", "slug",
+                                          "subscription_plan", "subscription_status")},
+            "trial_ends_at": iso(t.trial_ends_at) if t.subscription_plan == "trial" else None,
             # Secrets are write-only: the API only says whether one is saved.
             "secrets": {s: bool(getattr(t, f"{s}_encrypted")) for s in SECRETS},
             "webhooks": {"whatsapp": f"{base}/api/webhooks/whatsapp/{t.slug}",
@@ -53,6 +56,8 @@ def save():
             setattr(t, key, url)
     if "gstin" in d:
         t.gstin = gstin(d)
+    if "gst_composition" in d:
+        t.gst_composition = d["gst_composition"] is True
     if "primary_color" in d:
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", str(d["primary_color"])):
             raise AppError("Pick a colour like #0B6E99.")
@@ -66,11 +71,43 @@ def save():
     return ok(settings_json(t))
 
 
+def user_json(u):
+    return {"id": str(u.id), "name": u.name, "email": u.email, "role": u.role, "active": u.is_active,
+            "you": u.id == g.user.id}
+
+
 @bp.get("/users")
 @roles()
 def users():
-    return ok([{"id": str(u.id), "name": u.name, "email": u.email, "role": u.role}
-               for u in db.scalars(select(User).order_by(User.name))])
+    return ok([user_json(u) for u in db.scalars(select(User).order_by(User.is_active.desc(), User.name))])
+
+
+@bp.patch("/users/<user_id>")
+@roles()
+def update_user(user_id):
+    """Owner only: switch a staff login off or back on, change its role, or set a new password."""
+    d, user = body(), find(User, user_id, "Staff member")
+    if user.id == g.user.id and ("active" in d or "role" in d):
+        raise AppError("You cannot switch off or change your own login. Another owner can.")
+    logout = False
+    if "role" in d:
+        if d["role"] not in ROLES:
+            raise AppError("Choose a role.")
+        user.role = d["role"]
+    if "active" in d:
+        if not isinstance(d["active"], bool):
+            raise AppError("Say whether this login is on or off.")
+        logout = user.is_active and not d["active"]
+        user.is_active = d["active"]
+    if d.get("password"):
+        user.password_hash = generate_password_hash(check_password(d["password"]))
+        logout = True
+    if logout:  # their open sessions end now
+        user.session_version = user.session_version + 1
+    db.commit()
+    if user.id == g.user.id:
+        session["sv"] = user.session_version
+    return ok(user_json(user))
 
 
 @bp.post("/users")
@@ -80,8 +117,7 @@ def add_user():
     email, password = text(d, "email", 200, "Enter an email.").lower(), str(d.get("password", ""))
     if d.get("role") not in ROLES:
         raise AppError("Choose a role.")
-    if not 10 <= len(password) <= 200:
-        raise AppError("Use a password of at least 10 characters.")
+    check_password(password)
     with system_scope():
         if db.scalar(select(User.id).where(User.email == email)):
             raise AppError("This email is already in use.", 409, "EXISTS")

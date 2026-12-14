@@ -38,6 +38,7 @@ class Config:
     web_dir: Path = ROOT / "frontend" / "dist"
     run_worker: bool = True
     rate_limits: bool = True
+    trial_days: int = 14
 
     @property
     def is_prod(self) -> bool:
@@ -69,6 +70,7 @@ def load_config(**overrides) -> Config:
         platform_key_secret=e("PLATFORM_RAZORPAY_KEY_SECRET", ""),
         platform_webhook_secret=e("PLATFORM_RAZORPAY_WEBHOOK_SECRET") or DEV_SECRET,
         plan_ids={"starter": e("RAZORPAY_PLAN_STARTER", ""), "pro": e("RAZORPAY_PLAN_PRO", "")},
+        trial_days=int(e("TRIAL_DAYS", "14")),
     )
     cfg = replace(cfg, **overrides)
     Fernet(cfg.encryption_key)

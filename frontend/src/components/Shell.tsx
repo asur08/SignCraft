@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, NavLink, Outlet, useOutletContext } from 'react-router-dom'
-import { Bell, IndianRupee, KanbanSquare, Layers, LogOut, MessageSquare, Settings as Cog, Users } from 'lucide-react'
-import { api, ApiError, when, type Me } from '../lib/api'
-import { Dialog, Empty, Loading, useAction } from './ui'
+import { Bell, IndianRupee, KanbanSquare, KeyRound, Layers, LogOut, MessageSquare, Settings as Cog, Users } from 'lucide-react'
+import { api, ApiError, day, when, type Me } from '../lib/api'
+import { Dialog, Empty, Field, formObject, Loading, useAction } from './ui'
 
 const NAV = [
   { to: '/', label: 'Shop Floor Board', short: 'Board', icon: KanbanSquare },
@@ -30,7 +30,7 @@ export default function Shell() {
     <aside className="flex shrink-0 flex-col md:sticky md:top-0 md:h-dvh md:w-[16.5rem] md:border-r md:border-rule">
       <div className="flex items-center gap-3 px-4 pt-3 md:px-5 md:pt-7 md:pb-5">
         <Mark /><div className="min-w-0 flex-1 leading-tight"><p className="text-base font-semibold tracking-tight">SignCraft</p><p className="truncate text-sm text-quiet" title={tenant.name}>{tenant.name}</p></div>
-        <span className="md:hidden"><Alerts /></span>
+        <span className="md:hidden"><Alerts /></span><span className="md:hidden"><PasswordButton /></span>
         <button className="btn btn-icon md:hidden" onClick={logout} aria-label="Log out"><LogOut size={19} /></button>
       </div>
       {/* Fixed on phones, so the aside above must not use backdrop-filter. */}
@@ -42,12 +42,23 @@ export default function Shell() {
           </NavLink>)}
       </nav>
       <div className="mx-3 hidden items-center border-t border-rule py-3 pl-3 md:flex">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{user.name}</span><Alerts />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{user.name}</span><Alerts /><PasswordButton />
         <button className="btn btn-icon" onClick={logout} aria-label="Log out"><LogOut size={18} /></button>
       </div>
     </aside>
-    <main id="main" className="min-w-0 flex-1 pb-(--tabs)"><Outlet context={me.data} /></main>
+    <main id="main" className="min-w-0 flex-1 pb-(--tabs)"><TrialNote me={me.data} /><Outlet context={me.data} /></main>
   </div>
+}
+
+/** Shown in the last week of the free trial, and after it ends, when the shop can look but not change anything. */
+function TrialNote({ me }: { me: Me }) {
+  const { trial_ends_at: ends, trial_over: over } = me.tenant, owner = me.user.role === 'owner'
+  if (!ends) return null
+  const left = Math.ceil((+new Date(ends) - Date.now()) / 86400000)
+  if (!over && left > 7) return null
+  const next = owner ? <> <NavLink className="link" to="/settings#plan">Choose a plan</NavLink> to keep working.</> : ' Ask the shop owner to choose a plan.'
+  return <p role="status" className={`m-4 rounded-lg bg-fill px-4 py-3 ${over ? 'font-medium' : ''}`}>
+    {over ? `Your free trial ended on ${day(ends)}. You can still see everything, but nothing new can be saved.` : `Your free trial ends on ${day(ends)}.`}{next}</p>
 }
 
 export function Mark({ size = 32 }: { size?: number }) {
@@ -67,6 +78,20 @@ function Alerts() {
       {!q.data?.length && <Empty icon={Bell}>No alerts yet. New orders, payments and change requests show up here.</Empty>}
       <ul className="divide-y divide-rule">{q.data?.map(n => <li key={n.id} className="py-3"><p className={n.read ? '' : 'font-semibold'}>{n.title}</p>
         {n.body && <p>{n.body}</p>}<p className="text-sm text-quiet">{when(n.at)}</p></li>)}</ul>
+    </Dialog>}
+  </>
+}
+
+/** Anyone can change their own password. Their other devices are logged out. */
+function PasswordButton() {
+  const [open, setOpen] = useState(false), { run, busy } = useAction()
+  return <>
+    <button className="btn btn-icon" aria-label="Change your password" onClick={() => setOpen(true)}><KeyRound size={18} /></button>
+    {open && <Dialog title="Change your password" onClose={() => setOpen(false)}>
+      <form className="grid gap-4" onSubmit={e => { e.preventDefault(); const json = formObject(e.currentTarget); run(() => api('/auth/password', { json }), 'Password changed. Your other devices are logged out.').then(ok => ok !== undefined && setOpen(false)) }}>
+        <Field label="Current password"><input className="field" name="current_password" type="password" required autoComplete="current-password" /></Field>
+        <Field label="New password" hint="At least 10 characters"><input className="field" name="new_password" type="password" minLength={10} required autoComplete="new-password" /></Field>
+        <button className="btn btn-main justify-self-start" disabled={busy}>Change password</button></form>
     </Dialog>}
   </>
 }

@@ -9,6 +9,7 @@ from ..engines import pricing
 from ..errors import AppError
 from ..models import Notification, Quote, RateCardItem, WhatsAppSession, utcnow
 from . import documents, llm, nlp, storage, whatsapp
+from . import gst as tax
 from .jobs import convert_quote, find, get_or_create_customer, next_number
 
 MENU = (("flex_signage", "Flex & Signage"), ("trophies_mementos", "Trophies & Mementos"),
@@ -157,7 +158,7 @@ def _hand_over(session) -> None:
 def _send_quote(session, data: dict) -> None:
     item = find(RateCardItem, data["item_id"], "Item")
     try:
-        line = pricing.price_line(item, spec_from(data, item), bool(whatsapp.current_tenant().gstin))
+        line = pricing.price_line(item, spec_from(data, item), tax.charges_gst(whatsapp.current_tenant()))
     except AppError as exc:
         db.add(Notification(kind="handover", title="Bot could not price an inquiry",
                             body=f"{session.customer_phone}: {exc.message}"))
@@ -173,7 +174,7 @@ def _send_quote(session, data: dict) -> None:
     session.current_state = "quoted"
     session.collected_data_json = {**data, "quote_id": str(quote.id)}
     whatsapp.send(session.customer_phone, f"Estimate {quote.quote_number}\n{line['name']}\n{line['detail']}\n"
-                  f"Total {documents.inr(quote.total_amount)} including GST.", buttons=BUTTONS,
+                  f"Total {documents.inr(quote.total_amount)}{documents.gst_words(quote)}.", buttons=BUTTONS,
                   document=quote.pdf_url, filename=f"{quote.quote_number}.pdf")
 
 
