@@ -1,0 +1,7 @@
+tests
+docs
+storage
+scripts
+node_modules
+.pytest_cache
+*.pyc

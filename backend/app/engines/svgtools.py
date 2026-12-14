@@ -2,7 +2,6 @@
 import copy
 import re
 
-import cairosvg.surface
 import pymupdf
 from lxml import etree
 
@@ -215,7 +214,16 @@ def _no_fetch(url, *_):
 
 
 def svg_to_pdf(svg: bytes) -> bytes:
+    try:  # Cairo needs a system library that some hosts (serverless) lack
+        import cairosvg.surface
+    except (ImportError, OSError):
+        return _svg_to_pdf_mupdf(svg)
     return cairosvg.surface.PDFSurface.convert(bytestring=svg, unsafe=False, url_fetcher=_no_fetch)
+
+
+def _svg_to_pdf_mupdf(svg: bytes) -> bytes:
+    with pymupdf.open(stream=svg, filetype="svg") as doc:
+        return doc.convert_to_pdf()
 
 
 def merge_pdfs(pdfs: list[bytes]) -> bytes:
