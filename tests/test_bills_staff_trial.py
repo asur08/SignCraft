@@ -51,7 +51,7 @@ def tenant_row(app, email, **changes):
         db.remove()
 
 
-def test_shop_without_gstin_gets_a_plain_bill_with_yearly_numbers(app):
+def test_shop_without_gstin_gets_a_plain_bill_with_yearly_numbers(app, monkeypatch):
     api = shop(app, "small@bills.example")
     first, second = deliver(api, job(api, "9895100001")), deliver(api, job(api, "9895100002"))
     assert re.fullmatch(r"INV/\d{4}-\d{2}/0001", first["invoice_number"])
@@ -60,8 +60,9 @@ def test_shop_without_gstin_gets_a_plain_bill_with_yearly_numbers(app):
     assert "Bill" in text and "₹1,180.00" in text
     for word in ("Tax invoice", "Bill of supply", "CGST", "IGST", "Place of supply"):
         assert word not in text
-    tenant_row(app, "small@bills.example", invoice_fy="2020-21")  # a new financial year starts again at 1
-    assert deliver(api, job(api, "9895100003"))["invoice_number"].endswith("/0001")
+    from app.services import gst
+    monkeypatch.setattr(gst, "financial_year", lambda now=None: "2099-00")  # April: a new year starts again at 1
+    assert deliver(api, job(api, "9895100003"))["invoice_number"] == "INV/2099-00/0001"
 
 
 def test_composition_shop_gets_bill_of_supply_without_gst(app):
@@ -86,7 +87,7 @@ def test_regular_shop_tax_invoice_has_hsn_place_and_right_tax(app):
     q = api.post("/quotes", {"customer_name": "Ravi", "phone": "9895100021",
                              "lines": [{"item_id": item["id"], "quantity": 2}]}, 201)
     customer = api.call("patch", f"/customers/{q['customer']['id']}", 200,
-                        {"state_code": "29", "address": "MG Road, Bengaluru"})
+                        {"name": "Ravi", "state_code": "29", "address": "MG Road, Bengaluru"})
     assert customer["state_code"] == "29"
     j = deliver(api, api.post(f"/quotes/{q['id']}/convert", {"advance": False}, 201)["job"])
     text = pdf_text(api, j["invoice"])
@@ -108,7 +109,7 @@ def test_bad_codes_are_refused(app):
     api.post("/jobs", {"customer_name": "B", "phone": "9895100031", "title": "x", "category": "trophies_mementos",
                        "total_amount": "100", "hsn_code": "abcd"}, 400)
     c = job(api, "9895100032")["customer"]
-    api.call("patch", f"/customers/{c['id']}", 400, {"state_code": "99"})
+    api.call("patch", f"/customers/{c['id']}", 400, {"name": "B", "state_code": "99"})
 
 
 def test_owner_switches_staff_off_and_on_and_sets_a_password(app):
