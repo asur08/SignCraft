@@ -11,6 +11,12 @@ BACKEND = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND))
 os.environ.setdefault("STORAGE_DIR", "/tmp/signcraft-storage")  # the only writable folder on Vercel
 os.environ.setdefault("INTEGRATION_MODE", "sandbox")
+# Vercel's database add-ons (Neon, Supabase) hand out postgres:// addresses; SQLAlchemy needs the psycopg driver named.
+for _name in ("DATABASE_URL", "POSTGRES_URL"):
+    _url = os.environ.get(_name, "")
+    if _url.startswith(("postgres://", "postgresql://")):
+        os.environ["DATABASE_URL"] = "postgresql+psycopg://" + _url.split("://", 1)[1]
+        break
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("signcraft.demo")
