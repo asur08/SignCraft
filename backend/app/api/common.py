@@ -76,7 +76,8 @@ def file_url(key: str) -> str:
 
 def customer_json(c):
     return {"id": str(c.id), "name": c.name, "company_name": c.company_name, "phone": c.phone_whatsapp,
-            "email": c.email, "gstin": c.gstin, "total_orders": c.total_orders, "total_spend": c.total_spend}
+            "email": c.email, "gstin": c.gstin, "address": c.address, "state_code": c.state_code,
+            "total_orders": c.total_orders, "total_spend": c.total_spend}
 
 
 def artwork_json(a):

@@ -6,6 +6,7 @@ from ..engines import pricing
 from ..errors import AppError
 from ..models import Customer, Quote, RateCardItem, WhatsAppMessage, WhatsAppSession
 from ..services import documents, intake, nlp, whatsapp
+from ..services import gst as tax
 from ..services import jobs as svc
 from .common import body, iso, job_json, ok, payment_json, quote_json, roles, text
 
@@ -16,7 +17,7 @@ def _price(d: dict) -> list[dict]:
     specs = d.get("lines")
     if not isinstance(specs, list) or not 1 <= len(specs) <= 30 or not all(isinstance(s, dict) for s in specs):
         raise AppError("Add at least one item.")
-    charge_gst, lines = bool(whatsapp.current_tenant().gstin), []
+    charge_gst, lines = tax.charges_gst(whatsapp.current_tenant()), []
     for s in specs:
         item = svc.find(RateCardItem, s.get("item_id"), "Rate card item")
         if not item.is_active:
@@ -49,9 +50,22 @@ def create():
 def _send(quote, customer):
     quote.status = "sent"
     whatsapp.send(customer.phone_whatsapp, f"Hi {customer.name}, your estimate {quote.quote_number} is "
-                  f"{documents.inr(quote.total_amount)} including GST.", document=quote.pdf_url,
+                  f"{documents.inr(quote.total_amount)}{documents.gst_words(quote)}.", document=quote.pdf_url,
                   filename=f"{quote.quote_number}.pdf", template="estimate_ready",
                   params=[customer.name, quote.quote_number, documents.inr(quote.total_amount)])
+
+
+@bp.post("/quotes/<quote_id>/send")
+@roles("counter_staff", "designer")
+def send(quote_id):
+    """Send a saved draft, such as one made from an online enquiry after staff checked it."""
+    quote = svc.find(Quote, quote_id, "Quote", lock=True)
+    if quote.status != "draft":
+        raise AppError("Only a draft estimate can be sent.", 409, "NOT_DRAFT")
+    customer = svc.find(Customer, quote.customer_id, "Customer")
+    _send(quote, customer)
+    db.commit()
+    return ok(quote_json(quote, customer))
 
 
 @bp.get("/quotes")

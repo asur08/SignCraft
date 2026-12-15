@@ -9,6 +9,7 @@ from ..engines import pricing
 from ..errors import AppError
 from ..models import Notification, Quote, RateCardItem, WhatsAppSession, utcnow
 from . import documents, llm, nlp, storage, whatsapp
+from . import gst as tax
 from .jobs import convert_quote, find, get_or_create_customer, next_number
 
 MENU = (("flex_signage", "Flex & Signage"), ("trophies_mementos", "Trophies & Mementos"),
@@ -76,11 +77,11 @@ def _read(text: str, data: dict, awaiting: str) -> dict:
             found["item_id"] = str(item.id)
     if awaiting == "size" and found.get("item_id"):
         item = find(RateCardItem, found["item_id"], "Item")
-        options = list(_options(item))
+        options = list(size_options(item))
         if (m := re.fullmatch(r"\s*(\d{1,2})\s*", text)) and 1 <= int(m.group(1)) <= len(options):
             found["size"] = options[int(m.group(1)) - 1]
     if found.get("item_id") and not found.get("size"):
-        for size in _options(find(RateCardItem, found["item_id"], "Item")):
+        for size in size_options(find(RateCardItem, found["item_id"], "Item")):
             number = re.match(r"[\d.]+", size)
             if size.lower() in text.lower() or (number and re.search(
                     rf"\b{re.escape(number.group(0))}\s*-?\s*(inch|in\b|\"|mm|ഇഞ്ച്)", text, re.I)):
@@ -88,7 +89,7 @@ def _read(text: str, data: dict, awaiting: str) -> dict:
     return found
 
 
-def _options(item) -> list[str]:
+def size_options(item) -> list[str]:
     if item.pricing_type == "tiered_unit":
         return list(item.tier_json or {})
     if item.pricing_type == "sheet_laser":
@@ -108,7 +109,7 @@ def _next_question(data: dict) -> tuple[str, str]:
         return "", ""
     if item.pricing_type == "per_sqft" and not data.get("width"):
         return "size", QUESTIONS["size"]
-    if (opts := _options(item)) and not data.get("size"):
+    if (opts := size_options(item)) and not data.get("size"):
         if len(opts) == 1:
             data["size"] = opts[0]
         else:
@@ -157,7 +158,7 @@ def _hand_over(session) -> None:
 def _send_quote(session, data: dict) -> None:
     item = find(RateCardItem, data["item_id"], "Item")
     try:
-        line = pricing.price_line(item, spec_from(data, item), bool(whatsapp.current_tenant().gstin))
+        line = pricing.price_line(item, spec_from(data, item), tax.charges_gst(whatsapp.current_tenant()))
     except AppError as exc:
         db.add(Notification(kind="handover", title="Bot could not price an inquiry",
                             body=f"{session.customer_phone}: {exc.message}"))
@@ -173,7 +174,7 @@ def _send_quote(session, data: dict) -> None:
     session.current_state = "quoted"
     session.collected_data_json = {**data, "quote_id": str(quote.id)}
     whatsapp.send(session.customer_phone, f"Estimate {quote.quote_number}\n{line['name']}\n{line['detail']}\n"
-                  f"Total {documents.inr(quote.total_amount)} including GST.", buttons=BUTTONS,
+                  f"Total {documents.inr(quote.total_amount)}{documents.gst_words(quote)}.", buttons=BUTTONS,
                   document=quote.pdf_url, filename=f"{quote.quote_number}.pdf")
 
 

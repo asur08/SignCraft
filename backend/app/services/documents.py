@@ -1,6 +1,7 @@
 """Branded estimate and GST invoice PDFs."""
 import io
 from datetime import datetime
+from decimal import Decimal
 from html import escape
 from zoneinfo import ZoneInfo
 
@@ -8,6 +9,7 @@ import pymupdf
 
 from ..engines.pricing import money
 from ..engines.textshape import FONT_DIR
+from . import gst as tax
 
 CSS = """
 @font-face {font-family: shop; src: url(Latin-Regular.ttf);}
@@ -45,16 +47,18 @@ def _render(body: str) -> bytes:
     return out.getvalue()
 
 
-def _header(tenant, title: str, number: str, customer) -> str:
+def _header(tenant, title: str, number: str, customer, place: str = "") -> str:
     e = escape
     today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y")
     gst = f"<br>GSTIN {e(tenant.gstin)}" if tenant.gstin else ""
     cust_gst = f"<br>GSTIN {e(customer.gstin)}" if customer.gstin else ""
     company = f"<br>{e(customer.company_name)}" if customer.company_name else ""
+    address = f"<br>{e(customer.address)}" if getattr(customer, "address", "") else ""
+    place = f"<p>Place of supply: {e(place)}</p>" if place else ""
     return f"""<table><tr><td><h1 style="color:{e(tenant.primary_color)}">{e(tenant.name)}</h1>
 <p class="m">{e(tenant.tagline)}</p><p>{e(tenant.address)}<br>{e(tenant.phone)}{gst}</p></td>
 <td class="r"><h1>{title}</h1><p>{e(number)}<br>{today}</p></td></tr></table><hr>
-<h2>For</h2><p>{e(customer.name)}{company}<br>{e(customer.phone_whatsapp)}{cust_gst}</p>"""
+<h2>For</h2><p>{e(customer.name)}{company}{address}<br>{e(customer.phone_whatsapp)}{cust_gst}</p>{place}"""
 
 
 def _totals(rows) -> str:
@@ -63,38 +67,81 @@ def _totals(rows) -> str:
     ) + "</table>"
 
 
+def gst_words(quote) -> str:
+    """For WhatsApp messages: shops that charge no GST must not say "including GST"."""
+    return " including GST" if quote.gst_amount else ""
+
+
+def _pct(value) -> str:
+    return f"{Decimal(value).normalize():f}%"
+
+
 def tax_rows(tenant, customer, gst):
-    """Same state: CGST + SGST. Different state: IGST. No customer GSTIN is treated as a local sale."""
+    """Same state: CGST + SGST. Different state (from GSTIN or the customer's saved state): IGST."""
     if not gst:
         return []
-    if tenant.gstin and customer.gstin and tenant.gstin[:2] != customer.gstin[:2]:
+    if tax.is_interstate(tenant, customer):
         return [("IGST", gst)]
     half = money(gst / 2)
     return [("CGST", half), ("SGST", gst - half)]
 
 
+def tax_rows_by_rate(tenant, customer, lines) -> list[tuple[str, Decimal]]:
+    """GST split per rate, as a tax invoice shows it: CGST 9% and SGST 9%, or IGST 18%."""
+    by_rate: dict[Decimal, Decimal] = {}
+    for l in lines:
+        if l["gst"]:
+            by_rate[l["percent"]] = by_rate.get(l["percent"], Decimal(0)) + l["gst"]
+    rows = []
+    for rate, amount in sorted(by_rate.items()):
+        if tax.is_interstate(tenant, customer):
+            rows.append((f"IGST {_pct(rate)}", amount))
+        else:
+            half = money(amount / 2)
+            rows += [(f"CGST {_pct(rate / 2)}", half), (f"SGST {_pct(rate / 2)}", amount - half)]
+    return rows
+
+
 def estimate_pdf(tenant, customer, quote) -> bytes:
+    with_gst = tax.charges_gst(tenant)
     rows = ""
     for l in quote.line_items_json:
         extra = "".join(f"<br>{escape(a['name'])}: {inr(a['amount'])}" for a in l["addons"])
         setup = f"<br>Design and setup: {inr(l['setup_fee'])}" if float(l["setup_fee"]) else ""
+        rate = f'<td class="r">{float(l["gst_percent"]):g}%</td>' if with_gst else ""
         rows += f"""<tr><td><b>{escape(l['name'])}</b><br><span class="m">{escape(l['detail'])}</span>{extra}{setup}</td>
-<td class="r">{float(l['gst_percent']):g}%</td><td class="r">{inr(l['taxable'])}</td></tr>"""
+{rate}<td class="r">{inr(l['taxable'])}</td></tr>"""
+    head = '<th class="r">GST</th>' if with_gst else ""
     body = _header(tenant, "Estimate", quote.quote_number, customer) + f"""
-<h2>Items</h2><table><tr><th>Item</th><th class="r">GST</th><th class="r">Amount</th></tr>{rows}</table>"""
-    body += _totals([("Subtotal", quote.subtotal), *tax_rows(tenant, customer, quote.gst_amount),
-                     ("Total", quote.total_amount)])
+<h2>Items</h2><table><tr><th>Item</th>{head}<th class="r">Amount</th></tr>{rows}</table>"""
+    taxes = tax_rows(tenant, customer, quote.gst_amount)
+    body += _totals([("Subtotal", quote.subtotal), *taxes, ("Total", quote.total_amount)] if taxes
+                    else [("Total", quote.total_amount)])
     body += '<p class="m">Estimate valid for 7 days. Work starts after artwork approval and 50% advance.</p>'
     return _render(body)
 
 
-def invoice_pdf(tenant, customer, job) -> bytes:
-    title = "Tax invoice" if tenant.gstin else "Receipt"
-    taxable = job.total_amount - job.gst_amount
-    body = _header(tenant, title, job.invoice_number, customer) + f"""
-<h2>Items</h2><table><tr><th>Item</th><th class="r">Qty</th><th class="r">Amount</th></tr>
-<tr><td><b>{escape(job.title)}</b><br><span class="m">{escape(job.specifications_text)}</span></td>
-<td class="r">{job.quantity}</td><td class="r">{inr(taxable)}</td></tr></table>"""
-    body += _totals([("Taxable value", taxable), *tax_rows(tenant, customer, job.gst_amount),
-                     ("Total", job.total_amount), ("Paid", job.amount_paid), ("Balance", job.balance_due)])
-    return _render(body + f'<p class="m">Job {escape(job.job_number)}. Thank you for your business.</p>')
+def invoice_pdf(tenant, customer, job, lines: list[dict]) -> bytes:
+    """Tax invoice, bill of supply or plain bill, depending on how the shop is registered for GST."""
+    e, with_gst = escape, tax.charges_gst(tenant)
+    place = tax.state_label(tax.place_of_supply(tenant, customer)) if tenant.gstin else ""
+    show_hsn = with_gst or any(l["hsn"] for l in lines)
+    head = "<th>Item</th>" + ("<th>HSN/SAC</th>" if show_hsn else "") + '<th class="r">Qty</th>' + (
+        '<th class="r">GST</th><th class="r">Taxable value</th>' if with_gst else '<th class="r">Amount</th>')
+    rows = ""
+    for l in lines:
+        detail = f'<br><span class="m">{e(l["detail"])}</span>' if l["detail"] else ""
+        hsn = f"<td>{e(l['hsn']) or '-'}</td>" if show_hsn else ""
+        money_cells = (f'<td class="r">{_pct(l["percent"])}</td><td class="r">{inr(l["taxable"])}</td>' if with_gst
+                       else f'<td class="r">{inr(l["taxable"] + l["gst"])}</td>')
+        rows += f'<tr><td><b>{e(l["name"])}</b>{detail}</td>{hsn}<td class="r">{l["quantity"]}</td>{money_cells}</tr>'
+    body = _header(tenant, tax.document_title(tenant), job.invoice_number, customer, place)
+    body += f"<h2>Items</h2><table><tr>{head}</tr>{rows}</table>"
+    taxable = sum((l["taxable"] for l in lines), Decimal(0))
+    totals = ([("Taxable value", taxable), *tax_rows_by_rate(tenant, customer, lines)] if with_gst else [])
+    body += _totals([*totals, ("Total", job.total_amount), ("Paid", job.amount_paid), ("Balance", job.balance_due)])
+    if with_gst:
+        body += '<p class="m">Tax payable on reverse charge: No.</p>'
+    elif tenant.gstin:
+        body += f'<p class="m">{tax.COMPOSITION_NOTE}</p>'
+    return _render(body + f'<p class="m">Job {e(job.job_number)}. Thank you for your business.</p>')

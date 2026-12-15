@@ -50,7 +50,8 @@ def create():
     job = svc.create_job(
         customer=customer, title=text(d, "title", 200, "Give the job a title."), category=text(d, "category", 40),
         total=d.get("total_amount") or 0, quantity=d.get("quantity") or 1, specs=text(d, "specifications", 5000),
-        due_at=svc.parse_due(d.get("due_at")), machine=d.get("machine"), gst_percent=d.get("gst_percent", 18))
+        due_at=svc.parse_due(d.get("due_at")), machine=d.get("machine"), gst_percent=d.get("gst_percent", 18),
+        hsn=d.get("hsn_code"))
     advance = pricing.num(d.get("advance_paid") or 0, "Advance")
     if advance > 0:
         svc.record_payment(job, advance, text(d, "payment_mode", 20))

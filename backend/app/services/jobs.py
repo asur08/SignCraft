@@ -1,5 +1,6 @@
 """Job lifecycle: create, move, pay, deliver, invoice."""
 import secrets
+import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -10,10 +11,12 @@ from ..db import current_tenant_id, db
 from ..engines import pricing, proof
 from ..errors import AppError
 from ..models import (
-    CATEGORIES, JOB_STATUSES, MACHINE_TAGS, ArtworkVersion, BackgroundTask, Customer, Job, Notification, Payment, Quote, Tenant,
+    CATEGORIES, JOB_STATUSES, MACHINE_TAGS, ArtworkVersion, BackgroundTask, Customer, Job, Notification, Payment, Quote,
+    RateCardItem, Tenant,
     utcnow,
 )
 from . import documents, razorpay, storage, whatsapp
+from . import gst as tax
 from .nlp import normalize_phone
 from .security import cfg
 from .tasks import enqueue, handler
@@ -24,7 +27,6 @@ ZERO = Decimal("0.00")
 
 
 def find(model, row_id, label: str, lock: bool = False):
-    import uuid
     try:
         key = uuid.UUID(str(row_id))
     except ValueError:
@@ -39,12 +41,26 @@ def find(model, row_id, label: str, lock: bool = False):
     return row
 
 
+def _locked_tenant() -> Tenant:
+    return db.scalar(select(Tenant).where(Tenant.id == current_tenant_id()).with_for_update(key_share=True)
+                     .execution_options(populate_existing=True))
+
+
 def next_number(field: str) -> int:
-    tenant = db.scalar(select(Tenant).where(Tenant.id == current_tenant_id()).with_for_update(key_share=True)
-                       .execution_options(populate_existing=True))
+    tenant = _locked_tenant()
     value = getattr(tenant, field)
     setattr(tenant, field, value + 1)
     return value
+
+
+def next_invoice_number() -> str:
+    """INV/2026-27/0001: one unbroken series per financial year, restarting each April (at most 16 characters)."""
+    tenant, fy = _locked_tenant(), tax.financial_year()
+    if tenant.invoice_fy != fy:
+        tenant.invoice_fy, tenant.next_invoice_number = fy, 1
+    value = tenant.next_invoice_number
+    tenant.next_invoice_number = value + 1
+    return f"INV/{fy}/{value:04d}"
 
 
 def get_or_create_customer(name: str, phone: str, company: str = "") -> Customer:
@@ -76,19 +92,20 @@ def machine_tag(value):
 
 
 def create_job(*, customer: Customer, title: str, category: str, total, gst=None, quantity=1, specs="", due_at=None,
-               machine=None, quote_id=None, gst_percent=18) -> Job:
+               machine=None, quote_id=None, gst_percent=18, hsn="") -> Job:
     if category not in CATEGORIES:
         raise AppError("Choose a category.")
     if not (title or "").strip():
         raise AppError("Give the job a title.")
     total = pricing.money(pricing.num(total, "Total"))
-    percent = pricing.num(gst_percent, "GST") if whatsapp.current_tenant().gstin else ZERO
+    percent = pricing.num(gst_percent, "GST") if tax.charges_gst(whatsapp.current_tenant()) else ZERO
     # Lock order everywhere: job, customer, tenant.
     customer.total_orders = Customer.total_orders + 1
     db.flush()
     job = Job(
         job_number=f"JOB-{next_number('next_job_number')}", customer_id=customer.id, quote_id=quote_id,
         title=title.strip()[:200], category=category, machine_tag=machine_tag(machine), specifications_text=specs or "",
+        hsn_code=tax.hsn_code(hsn),
         quantity=pricing.quantity(quantity), status="new", due_at=due_at, total_amount=total,
         gst_amount=gst if gst is not None else pricing.gst_from_inclusive(total, percent),
         amount_paid=ZERO, balance_due=total, payment_status="unpaid" if total else "paid", on_credit=False)
@@ -279,11 +296,30 @@ def finalize(job: Job) -> None:
 def issue_invoice(job: Job) -> str:
     """A credit sale is invoiced on delivery day with the balance shown, so this can run before payment."""
     if not job.invoice_number:
-        job.invoice_number = f"INV-{next_number('next_invoice_number')}"
+        job.invoice_number = next_invoice_number()
     customer = find(Customer, job.customer_id, "Customer")
     job.invoice_pdf_url = storage.save(
-        documents.invoice_pdf(whatsapp.current_tenant(), customer, job), "invoices", "pdf")
+        documents.invoice_pdf(whatsapp.current_tenant(), customer, job, invoice_lines(job)), "invoices", "pdf")
     return job.invoice_pdf_url
+
+
+def invoice_lines(job: Job) -> list[dict]:
+    """One line per quoted item when the job came from a quote whose amounts still match, else one line for the job."""
+    D = pricing.money
+    quote = db.scalar(select(Quote).where(Quote.id == job.quote_id)) if job.quote_id else None
+    if quote and quote.line_items_json:
+        codes = {str(i.id): i.hsn_code for i in db.scalars(select(RateCardItem).where(
+            RateCardItem.id.in_({uuid.UUID(l["item_id"]) for l in quote.line_items_json if l.get("item_id")})))}
+        lines = [{"name": l["name"], "detail": l.get("detail", ""), "hsn": l.get("hsn") or codes.get(l.get("item_id"), ""),
+                  "quantity": l["quantity"], "taxable": D(l["taxable"]), "percent": D(l["gst_percent"]), "gst": D(l["gst"])}
+                 for l in quote.line_items_json]
+        if (sum(l["taxable"] + l["gst"] for l in lines) == job.total_amount
+                and sum(l["gst"] for l in lines) == job.gst_amount):
+            return lines
+    taxable = job.total_amount - job.gst_amount
+    percent = (job.gst_amount * 100 / taxable).quantize(Decimal(1)) if taxable and job.gst_amount else ZERO
+    return [{"name": job.title, "detail": job.specifications_text, "hsn": job.hsn_code, "quantity": job.quantity,
+             "taxable": taxable, "percent": percent, "gst": job.gst_amount}]
 
 
 @handler("review_request")

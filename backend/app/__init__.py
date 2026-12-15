@@ -45,6 +45,7 @@ def create_app(**overrides) -> Flask:
 
 
 def _hooks(app: Flask) -> None:
+    from .api.auth import trial_over
     from .models import Tenant, User
 
     @app.before_request
@@ -58,14 +59,20 @@ def _hooks(app: Flask) -> None:
         with system_scope():
             row = db.execute(select(User, Tenant).join(Tenant, Tenant.id == User.tenant_id).where(
                 User.id == session.get("uid"))).first() if session.get("uid") else None
-        if row is None or not row[1].is_active:
+        # A removed user, or a session from before a password change, is logged out at once.
+        if (row is None or not row[1].is_active or not row[0].is_active
+                or session.get("sv", 1) != row[0].session_version):
             session.clear()
             raise AppError("Log in to continue.", 401, "UNAUTHENTICATED")
         g.user, g.tenant = row
         g.tenant_token = push_tenant(g.tenant.id)
-        blocked = g.tenant.subscription_status in ("past_due", "cancelled")
-        if blocked and request.method in WRITE and not path.startswith(("/api/billing", "/api/auth")):
+        if request.method not in WRITE or path.startswith(("/api/billing", "/api/auth")):
+            return
+        if g.tenant.subscription_status in ("past_due", "cancelled"):
             raise AppError("Your subscription is not active. Renew it in Agency settings.", 402, "SUBSCRIPTION")
+        if trial_over(g.tenant):
+            raise AppError("Your free trial has ended. Your data is safe: choose a plan in Agency settings to keep "
+                           "working.", 402, "TRIAL_ENDED")
 
     @app.teardown_request
     def cleanup(_exc):

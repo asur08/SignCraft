@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from ..db import db
 from ..errors import AppError
 from ..models import Customer, Job
+from ..services.gst import state_code
 from ..services.jobs import find
 from .common import body, customer_json, ok, roles, text
 from .jobs import serialize
@@ -45,5 +46,9 @@ def update(customer_id):
     d, c = body(), find(Customer, customer_id, "Customer")
     c.name = text(d, "name", 160, "Enter a name.")
     c.company_name, c.email, c.gstin = text(d, "company_name", 160), text(d, "email", 200), gstin(d)
+    if "address" in d:
+        c.address = text(d, "address", 1000)
+    if "state_code" in d:
+        c.state_code = state_code(d["state_code"])
     db.commit()
     return ok(customer_json(c))

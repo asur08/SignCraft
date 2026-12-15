@@ -97,9 +97,9 @@ CALCULATORS = {"per_sqft": _per_sqft, "tiered_unit": _tiered, "sheet_laser": _sh
 def price_line(item, spec: dict, charge_gst: bool = True) -> dict:
     """Price one line. custom_quote items return requires_site_visit with no amounts."""
     qty = quantity(spec.get("quantity", 1))
-    percent = Decimal(item.gst_percent) if charge_gst else Decimal(0)  # no GSTIN, no GST
+    percent = Decimal(item.gst_percent) if charge_gst else Decimal(0)  # no GSTIN or composition: no GST
     base = {"item_id": str(item.id), "name": item.name, "category": item.category, "quantity": qty,
-            "gst_percent": percent}
+            "gst_percent": percent, "hsn": getattr(item, "hsn_code", "") or ""}
     if item.pricing_type == "custom_quote":
         zero = Decimal("0.00")
         return {**base, "requires_site_visit": True, "detail": "Site visit needed before pricing", "addons": [],

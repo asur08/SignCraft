@@ -18,6 +18,8 @@ CATEGORIES = ("flex_signage", "trophies_mementos", "uv_gifts", "laser_cutting", 
 PRICING_TYPES = ("per_sqft", "tiered_unit", "sheet_laser", "custom_quote")
 ROLES = ("owner", "designer", "counter_staff", "machine_operator")
 MACHINE_TAGS = ("laser", "uv_print", "flex_eco", "framing")
+QUOTE_SOURCES = ("whatsapp_bot", "counter", "enquiry_form")
+ENQUIRY_STATUSES = ("new", "quoted", "closed")
 
 
 def utcnow() -> datetime:
@@ -62,6 +64,8 @@ class Tenant(Timestamps, Base):
     google_maps_url: Mapped[str] = mapped_column(String(500), default="")
     google_review_url: Mapped[str] = mapped_column(String(500), default="")
     gstin: Mapped[str] = mapped_column(String(20), default="")
+    # GSTIN under the composition scheme: no GST is collected and bills are bills of supply.
+    gst_composition: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     upi_id: Mapped[str] = mapped_column(String(100), default="")
     logo_url: Mapped[str] = mapped_column(String(500), default="")
     primary_color: Mapped[str] = mapped_column(String(9), default="#0B6E99")
@@ -76,10 +80,13 @@ class Tenant(Timestamps, Base):
     subscription_event_at: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     subscription_plan: Mapped[str] = mapped_column(String(20), default="trial")
     subscription_status: Mapped[str] = mapped_column(String(20), default="active")
+    # Self-serve signups get an end date; empty means no limit (pilot and demo shops).
+    trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     next_quote_number: Mapped[int] = mapped_column(Integer, default=1001)
     next_job_number: Mapped[int] = mapped_column(Integer, default=1001)
     next_invoice_number: Mapped[int] = mapped_column(Integer, default=1001)
+    invoice_fy: Mapped[str] = mapped_column(String(7), default="", server_default="")  # invoice numbers restart each April
     __table_args__ = (
         one_of("subscription_plan", ("trial", "starter", "pro")),
         one_of("subscription_status", ("active", "pending", "past_due", "cancelled")),
@@ -92,6 +99,9 @@ class User(TenantScoped, Base):
     email: Mapped[str] = mapped_column(String(200), unique=True)
     password_hash: Mapped[str] = mapped_column(String(300))
     role: Mapped[str] = mapped_column(String(30))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Raised on a password change or removal, which ends every other logged-in session.
+    session_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     __table_args__ = (own_key(), one_of("role", ROLES))
 
 
@@ -107,6 +117,7 @@ class RateCardItem(TenantScoped, Base):
     tier_json: Mapped[dict] = mapped_column(JSONB, default=dict)
     addons_json: Mapped[list] = mapped_column(JSONB, default=list)
     gst_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=18)
+    hsn_code: Mapped[str] = mapped_column(String(8), default="", server_default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     __table_args__ = (own_key(), one_of("category", CATEGORIES), one_of("pricing_type", PRICING_TYPES))
 
@@ -118,6 +129,8 @@ class Customer(TenantScoped, Base):
     phone_whatsapp: Mapped[str] = mapped_column(String(20), index=True)
     email: Mapped[str] = mapped_column(String(200), default="")
     gstin: Mapped[str] = mapped_column(String(20), default="")
+    address: Mapped[str] = mapped_column(Text, default="", server_default="")
+    state_code: Mapped[str] = mapped_column(String(2), default="", server_default="")  # GST state code, e.g. 32
     total_orders: Mapped[int] = mapped_column(Integer, default=0)
     total_spend: Mapped[Decimal] = mapped_column(Money, default=0)
     __table_args__ = (own_key(), UniqueConstraint("tenant_id", "phone_whatsapp"))
@@ -137,7 +150,7 @@ class Quote(TenantScoped, Base):
     __table_args__ = (
         own_key(), UniqueConstraint("tenant_id", "quote_number"), parent("customer_id", "customers"),
         one_of("status", ("draft", "sent", "converted", "expired")),
-        one_of("source", ("whatsapp_bot", "counter")),
+        one_of("source", QUOTE_SOURCES),
     )
 
 
@@ -150,6 +163,7 @@ class Job(TenantScoped, Base):
     category: Mapped[str] = mapped_column(String(40))
     machine_tag: Mapped[str | None] = mapped_column(String(30))
     specifications_text: Mapped[str] = mapped_column(Text, default="")
+    hsn_code: Mapped[str] = mapped_column(String(8), default="", server_default="")  # for jobs made without a quote
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(30), default="new", index=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -275,3 +289,32 @@ class BackgroundTask(TenantScoped, Base):
     __table_args__ = (Index("ix_tasks_due", "run_at", postgresql_where=text("status = 'queued'")),
                       Index("ix_tasks_review", "tenant_id", text("(payload_json ->> 'job_id')"), unique=True,
                             postgresql_where=text("kind = 'review_request'")))
+
+
+class Enquiry(TenantScoped, Base):
+    """A customer's request from the shop's public order form. No price until staff turn it into a quote."""
+    __tablename__ = "enquiries"
+    customer_name: Mapped[str] = mapped_column(String(120))
+    phone: Mapped[str] = mapped_column(String(20))
+    category: Mapped[str | None] = mapped_column(String(40))
+    item_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    item_name: Mapped[str] = mapped_column(String(160), default="")  # as the customer saw it
+    width: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    height: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    unit: Mapped[str] = mapped_column(String(10), default="")
+    size: Mapped[str] = mapped_column(String(60), default="")
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[str] = mapped_column(Text, default="")
+    attachment_url: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(20), default="new")
+    quote_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    client_ip: Mapped[str] = mapped_column(String(64), default="")
+    __table_args__ = (
+        own_key(), parent("item_id", "rate_card_items"), parent("quote_id", "quotes"),
+        one_of("status", ENQUIRY_STATUSES),
+        CheckConstraint("category IS NULL OR category IN (" + ", ".join(repr(c) for c in CATEGORIES) + ")",
+                        name="ck_category"),
+        Index("ix_enquiries_inbox", "tenant_id", "status", "created_at"),
+        Index("ix_enquiries_phone", "tenant_id", "phone", "created_at"),
+    )
