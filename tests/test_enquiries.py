@@ -59,7 +59,7 @@ def test_enquiry_lands_on_the_board_with_its_file(anon, mcs):
     ({"category": "flex_signage", "notes": "x", "quantity": "0"}, "Quantity"),
 ])
 def test_form_checks_what_the_customer_typed(anon, fields, message):
-    out = send(anon, 400, phone="9895200020", **fields)
+    out = send(anon, 400, **{"phone": "9895200020", **fields})
     assert message in out["error"]
 
 
@@ -94,9 +94,9 @@ def test_shop_past_its_trial_does_not_take_enquiries(app, anon):
     assert send(anon, 409, path=path, category="uv_gifts", notes="mug")["code"] == "NOT_ACCEPTING"
 
 
-def test_another_shops_item_is_refused(anon, hub):
-    hub_item = hub.post("/rate-card", {"category": "uv_gifts", "name": "Hub mug", "pricing_type": "custom_quote"}, 201)
-    send(anon, 404, phone="9895200050", item_id=hub_item["id"])
+def test_another_shops_item_is_refused(anon):
+    mcs_item = items(anon)["Star Flex"]
+    send(anon, 404, path="/public/enquiry/kochi-print-hub", phone="9895200050", item_id=mcs_item["id"])
 
 
 def test_switched_off_item_is_refused(anon, mcs):
