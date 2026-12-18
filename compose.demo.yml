@@ -1,0 +1,22 @@
+# Free demo on your own computer. Nothing real is sent: WhatsApp and payments are practice only.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: signcraft
+      POSTGRES_DB: signcraft
+      POSTGRES_HOST_AUTH_METHOD: trust # demo only; the port is not published
+    volumes: ["demo_pg:/var/lib/postgresql/data"]
+  app:
+    build: .
+    depends_on: [db]
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      APP_ENV: development
+      INTEGRATION_MODE: sandbox
+      DATABASE_URL: postgresql+psycopg://signcraft@db:5432/signcraft
+      TRUSTED_PROXY_HOPS: "1"
+    volumes: ["demo_files:/app/storage"]
+volumes:
+  demo_pg:
+  demo_files:
