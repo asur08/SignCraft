@@ -70,3 +70,8 @@ export const STATES: Record<string, string> = {
   '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh', '97': 'Other Territory',
 }
 export const day = (iso?: string | null) => iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+export type Enquiry = {
+  id: string; name: string; phone: string; category: string; item_id: string | null; item_name: string; width: string | null; height: string | null
+  unit: string; size: string; quantity: number; due_at: string | null; notes: string; attachment: string; status: 'new' | 'quoted' | 'closed'
+  quote_id: string | null; summary: string; created_at: string
+}

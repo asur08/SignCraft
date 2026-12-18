@@ -55,6 +55,19 @@ def _send(quote, customer):
                   params=[customer.name, quote.quote_number, documents.inr(quote.total_amount)])
 
 
+@bp.post("/quotes/<quote_id>/send")
+@roles("counter_staff", "designer")
+def send(quote_id):
+    """Send a saved draft, such as one made from an online enquiry after staff checked it."""
+    quote = svc.find(Quote, quote_id, "Quote", lock=True)
+    if quote.status != "draft":
+        raise AppError("Only a draft estimate can be sent.", 409, "NOT_DRAFT")
+    customer = svc.find(Customer, quote.customer_id, "Customer")
+    _send(quote, customer)
+    db.commit()
+    return ok(quote_json(quote, customer))
+
+
 @bp.get("/quotes")
 def list_quotes():
     rows = db.execute(select(Quote, Customer).join(Customer, Customer.id == Quote.customer_id)

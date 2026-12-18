@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, rectIntersection, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
-import { Clock, PackageCheck, Plus } from 'lucide-react'
+import { Clock, Link2, PackageCheck, Plus } from 'lucide-react'
 import { api, inr, MACHINES, STAGES, when, type Job } from '../lib/api'
 import { State, useToast } from '../components/ui'
 import JobDrawer from '../components/JobDrawer'
 import NewJob from '../components/NewJob'
 import DeliverDialog from '../components/DeliverDialog'
+import { EnquiryStrip, ShareOrderForm } from '../components/Enquiries'
 
 const FOUR_HOURS = 4 * 3600_000
 const FILTERS = { '': 'All', due: 'Due today', unpaid: 'Unpaid balance' }
@@ -21,7 +22,7 @@ const collide: CollisionDetection = args => {
 export default function Board() {
   const q = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/jobs'), refetchInterval: 10000 })
   const [params, setParams] = useSearchParams()
-  const [adding, setAdding] = useState(false), [dragging, setDragging] = useState<Job | null>(null), [delivering, setDelivering] = useState<Job | null>(null)
+  const [adding, setAdding] = useState(false), [sharing, setSharing] = useState(false), [dragging, setDragging] = useState<Job | null>(null), [delivering, setDelivering] = useState<Job | null>(null)
   const toast = useToast(), qc = useQueryClient()
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }), useSensor(KeyboardSensor))
@@ -52,8 +53,10 @@ export default function Board() {
       <div role="group" aria-label="Show" className="segmented">{Object.entries(FILTERS).map(([k, v]) => <button key={k} aria-pressed={only === k} onClick={() => set('only', k)}>{v}</button>)}</div>
       <select className="field w-auto" aria-label="Machine" value={machine} onChange={e => set('machine', e.target.value)}>
         <option value="">All machines</option>{Object.entries(MACHINES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+      <button className="btn" onClick={() => setSharing(true)}><Link2 size={18} />Order form link</button>
       <button className="btn btn-main" onClick={() => setAdding(true)}><Plus size={18} />New job</button>
     </header>
+    <EnquiryStrip />
     <State q={q}>
       <DndContext sensors={sensors} collisionDetection={collide} onDragStart={e => setDragging(e.active.data.current?.job)} onDragCancel={() => setDragging(null)} onDragEnd={drop}>
         <div className="-mx-2 grid flex-1 snap-x auto-cols-[minmax(13.5rem,1fr)] grid-flow-col gap-1 overflow-x-auto max-md:auto-cols-[80vw]">
@@ -65,6 +68,7 @@ export default function Board() {
     </State>
     {open && <JobDrawer id={open} onClose={() => set('job', '')} onDeliver={setDelivering} />}
     {adding && <NewJob onClose={() => setAdding(false)} />}
+    {sharing && <ShareOrderForm onClose={() => setSharing(false)} />}
     {delivering && <DeliverDialog job={delivering} onClose={() => setDelivering(null)} />}
   </div>
 }
