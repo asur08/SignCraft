@@ -82,7 +82,7 @@ function Column({ stage, jobs, onOpen }: { stage: typeof STAGES[number]; jobs: J
   const { setNodeRef, isOver } = useDroppable({ id: stage.id })
   return <section ref={setNodeRef} id={`stage-${stage.id}`} data-stage={stage.id} aria-label={stage.label} className={`flex min-h-[60dvh] snap-start flex-col rounded-lg pb-4 transition-colors ${isOver ? 'bg-fill-strong' : ''}`}>
     <header className="plate mb-2 flex min-h-11 items-center gap-2 rounded-md px-3">
-      <h2 className="min-w-0 truncate text-base md:max-[85rem]:text-sm" title={stage.label}>{stage.label}</h2><span className="ml-auto text-xl font-bold tabular-nums">{jobs.length}</span></header>
+      <h2 className="min-w-0 py-1 text-base leading-tight md:max-[85rem]:text-sm" title={stage.label}>{stage.label}</h2><span className="ml-auto text-xl font-bold tabular-nums">{jobs.length}</span></header>
     {jobs.length ? <ul className="flex flex-col gap-2">{jobs.map(j => <li key={j.id}><Draggable job={j} onOpen={onOpen} /></li>)}</ul>
       : <p className="rounded-lg border border-dashed border-edge p-4 text-center text-sm text-quiet">No jobs here</p>}
   </section>
