@@ -79,7 +79,7 @@ def _user(tenant, name, email, role, password="Demo@1234"):
     with system_scope():
         if db.scalar(select(User.id).where(User.email == email)):
             return
-        db.add(User(tenant_id=tenant.id, name=name, email=email, role=role,
+        db.add(User(tenant_id=tenant.id, name=name, email=email, role=role, email_checked_at=utcnow(),
                     password_hash=generate_password_hash(password)))
         db.flush()
 

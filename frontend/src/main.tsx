@@ -10,6 +10,8 @@ import Shell from './components/Shell'
 
 const Proof = lazy(() => import('./views/Proof')), Order = lazy(() => import('./views/Order')), Pay = lazy(() => import('./views/Pay')), Login = lazy(() => import('./views/Login'))
 const Board = lazy(() => import('./views/Board')), Bulk = lazy(() => import('./views/Bulk')), Quotes = lazy(() => import('./views/Quotes'))
+const ResetPassword = lazy(() => import('./views/AccountLink').then(m => ({ default: m.ResetPassword })))
+const CheckEmail = lazy(() => import('./views/AccountLink').then(m => ({ default: m.CheckEmail })))
 const RateCard = lazy(() => import('./views/RateCard')), Customers = lazy(() => import('./views/Customers')), Settings = lazy(() => import('./views/Settings'))
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5000 } } })
@@ -22,6 +24,8 @@ createRoot(document.getElementById('root')!).render(
         <Route path="/pay/:linkId" element={<Pay />} />
         <Route path="/order/:slug" element={<Order />} />
         <Route path="/login" element={<Login />} />
+        <Route path="/reset-password/:token" element={<ResetPassword />} />
+        <Route path="/check-email/:token" element={<CheckEmail />} />
         <Route element={<Shell />}>
           <Route index element={<Board />} />
           <Route path="bulk" element={<Bulk />} />

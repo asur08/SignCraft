@@ -9,6 +9,7 @@ from ..db import db, system_scope
 from ..errors import AppError
 from ..models import Tenant, User, utcnow
 from ..services import gst as tax
+from ..services import mail
 from .common import body, limiter, ok, text
 
 bp = Blueprint("auth", __name__)
@@ -29,7 +30,8 @@ def trial_over(tenant) -> bool:
 def me_json(user, tenant):
     cfg = current_app.config["SC"]
     ends = tenant.trial_ends_at if tenant.subscription_plan == "trial" else None
-    return {"user": {"id": str(user.id), "name": user.name, "email": user.email, "role": user.role},
+    return {"user": {"id": str(user.id), "name": user.name, "email": user.email, "role": user.role,
+                     "email_checked": user.email_checked_at is not None},
             "tenant": {"id": str(tenant.id), "name": tenant.name, "slug": tenant.slug, "color": tenant.primary_color,
                        "plan": tenant.subscription_plan, "charges_gst": tax.charges_gst(tenant),
                        "trial_ends_at": ends.isoformat() if ends else None, "trial_over": trial_over(tenant)},
@@ -90,6 +92,8 @@ def signup():
         user = User(tenant_id=tenant.id, name=tenant.owner_name or name, email=email, role="owner",
                     password_hash=generate_password_hash(password))
         db.add(user)
+        db.flush()
+        mail.queue("check", user)
         db.commit()
     _start(user)
     return ok(me_json(user, tenant), 201)
@@ -117,4 +121,65 @@ def change_password():
     g.user.session_version = g.user.session_version + 1
     db.commit()
     session["sv"] = g.user.session_version
+    return ok()
+
+
+# A forgotten password: the user asks for a link by email, then picks a new password with it.
+FORGOT_REPLY = "If this email has a SignCraft account, a link to reset the password is on its way."
+
+
+@bp.post("/auth/forgot-password")
+@limiter.limit("5/hour")
+def forgot_password():
+    """Always gives the same answer, so nobody can use it to find out which emails have accounts."""
+    email = text(body(), "email", 200, "Enter your email.").lower()
+    with system_scope():
+        row = db.execute(select(User, Tenant).join(Tenant, Tenant.id == User.tenant_id).where(
+            User.email == email)).first()
+        if row and row[0].is_active and row[1].is_active:
+            mail.queue("reset", row[0])
+            db.commit()
+    return ok({"message": FORGOT_REPLY})
+
+
+@bp.post("/auth/reset-password")
+@limiter.limit("10/hour")
+def reset_password():
+    data = body()
+    uid, version = mail.read_token("reset", data.get("token"))
+    password = check_password(data.get("password"))
+    with system_scope():
+        row = db.execute(select(User, Tenant).join(Tenant, Tenant.id == User.tenant_id).where(User.id == uid)).first()
+        if not row or row[0].session_version != version or not row[0].is_active or not row[1].is_active:
+            mail.read_token("reset", "")  # same answer as an expired link
+        user, tenant = row
+        user.password_hash = generate_password_hash(password)
+        user.session_version += 1  # logs out every other device and uses up the link
+        if user.email_checked_at is None:
+            user.email_checked_at = utcnow()  # opening the emailed link proves the address
+        db.commit()
+    _start(user)
+    return ok(me_json(user, tenant))
+
+
+@bp.post("/auth/check-email")
+@limiter.limit("20/hour")
+def check_email():
+    uid, email = mail.read_token("check", body().get("token"))
+    with system_scope():
+        user = db.scalar(select(User).where(User.id == uid))
+        if user is None or user.email != email:
+            mail.read_token("check", "")
+        if user.email_checked_at is None:
+            user.email_checked_at = utcnow()
+            db.commit()
+    return ok({"email": email})
+
+
+@bp.post("/auth/send-email-check")
+@limiter.limit("3/hour")
+def send_email_check():
+    if g.user.email_checked_at is None:
+        mail.queue("check", g.user)
+        db.commit()
     return ok()

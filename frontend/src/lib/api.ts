@@ -54,7 +54,7 @@ export type RateItem = {
   tiers: any; addons: { name: string; rate: string; per: string }[]; gst_percent: string; hsn_code: string; is_active: boolean
 }
 export type Me = {
-  user: { name: string; role: string; email: string }
+  user: { name: string; role: string; email: string; email_checked: boolean }
   tenant: { name: string; color: string; plan: string; slug: string; charges_gst: boolean; trial_ends_at: string | null; trial_over: boolean }
   sandbox: boolean
 }

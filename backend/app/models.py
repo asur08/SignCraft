@@ -102,6 +102,8 @@ class User(TenantScoped, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     # Raised on a password change or removal, which ends every other logged-in session.
     session_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # Set when the user opens the link in the sign-up email; empty means the address is not confirmed yet.
+    email_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (own_key(), one_of("role", ROLES))
 
 

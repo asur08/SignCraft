@@ -46,8 +46,17 @@ export default function Shell() {
         <button className="btn btn-icon" onClick={logout} aria-label="Log out"><LogOut size={18} /></button>
       </div>
     </aside>
-    <main id="main" className="min-w-0 flex-1 pb-(--tabs)"><TrialNote me={me.data} /><Outlet context={me.data} /></main>
+    <main id="main" className="min-w-0 flex-1 pb-(--tabs)"><EmailNote me={me.data} /><TrialNote me={me.data} /><Outlet context={me.data} /></main>
   </div>
+}
+
+/** Asks a new shop owner to confirm their email, so a forgotten password can be reset by email. */
+function EmailNote({ me }: { me: Me }) {
+  const { run, busy } = useAction()
+  if (me.user.email_checked || me.user.role !== 'owner') return null
+  return <p role="status" className="m-4 rounded-lg bg-fill px-4 py-3">
+    Please confirm your email: open the link we sent to {me.user.email}.{' '}
+    <button className="link" disabled={busy} onClick={() => run(() => api('/auth/send-email-check', { json: {} }), 'Link sent again')}>Send it again</button></p>
 }
 
 /** Shown in the last week of the free trial, and after it ends, when the shop can look but not change anything. */

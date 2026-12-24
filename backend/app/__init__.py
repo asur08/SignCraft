@@ -16,7 +16,8 @@ log = logging.getLogger(__name__)
 MAX_UPLOAD = 25 * 1024 * 1024
 WRITE = ("POST", "PUT", "PATCH", "DELETE")
 # Public by design: own tokens or signatures protect these.
-OPEN_PREFIXES = ("/api/public/", "/api/webhooks/", "/api/auth/login", "/api/auth/signup", "/api/health")
+OPEN_PREFIXES = ("/api/public/", "/api/webhooks/", "/api/auth/login", "/api/auth/signup",
+                 "/api/auth/forgot-password", "/api/auth/reset-password", "/api/auth/check-email", "/api/health")
 CSRF_EXEMPT = ("/api/webhooks/",)
 
 
