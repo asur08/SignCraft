@@ -6,11 +6,11 @@ from ..engines import pricing
 from ..errors import AppError
 from ..models import CATEGORIES, PRICING_TYPES, RateCardItem
 from ..services.gst import hsn_code
+from ..services.gst import rate as gst_rate
 from ..services.jobs import find
 from .common import body, ok, roles, text
 
 bp = Blueprint("ratecard", __name__)
-GST_RATES = ("0", "5", "12", "18")
 
 
 def item_json(i):
@@ -68,10 +68,7 @@ def _apply(item: RateCardItem, d: dict) -> None:
     item.category, item.pricing_type = d.get("category"), d.get("pricing_type")
     if item.category not in CATEGORIES or item.pricing_type not in PRICING_TYPES:
         raise AppError("Choose a category and pricing type.")
-    gst = pricing.num(d.get("gst_percent", 18), "GST")
-    if str(gst.normalize().to_integral_value()) not in GST_RATES or gst != gst.to_integral_value():
-        raise AppError("GST must be 0, 5, 12 or 18.")
-    item.gst_percent = gst
+    item.gst_percent = gst_rate(d.get("gst_percent", 18))
     item.hsn_code = hsn_code(d.get("hsn_code"))
     item.base_rate = pricing.num(d.get("base_rate") or 0, "Rate")
     item.min_chargeable_units = pricing.num(d.get("min_units") or 0, "Minimum")

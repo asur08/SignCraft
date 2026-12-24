@@ -30,6 +30,8 @@ export const CATEGORIES: Record<string, string> = {
 }
 export const MACHINES: Record<string, string> = { laser: 'Laser', uv_print: 'UV print', flex_eco: 'Flex / eco', framing: 'Framing' }
 export const MODES: Record<string, string> = { upi_qr: 'UPI', cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer' }
+/** The 12% GST rate ended on 22 September 2025. */
+export const GST_RATES: Record<string, string> = { 0: '0%', 5: '5%', 18: '18%' }
 export const STAGES = [
   { id: 'new', label: 'New / matter pending', color: 'var(--stage-new)' },
   { id: 'designing', label: 'Designing', color: 'var(--stage-designing)' },

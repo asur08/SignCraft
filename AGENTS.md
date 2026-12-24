@@ -23,6 +23,8 @@ Multi-tenant B2B SaaS for Indian print, signage, trophy, UV and laser studios.
 - A job with artwork cannot go on machine unless the newest version is approved.
 - Approval records are append-only (a Postgres trigger enforces it).
 - `delivered` with a balance needs a recorded settlement mode.
+- GST rates live in `services/gst.py` (`RATES`): 0, 5 and 18. The 12% rate ended in September 2025; do not add it back.
+- The WhatsApp bot never prices laser work: staff enter the cutting minutes.
 - Webhooks verify signatures and are idempotent.
 
 ## Verify

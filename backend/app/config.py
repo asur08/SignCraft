@@ -62,7 +62,7 @@ def load_config(**overrides) -> Config:
         storage_dir=(ROOT / "backend" / e("STORAGE_DIR", "../storage")).resolve(),
         s3_bucket=e("S3_BUCKET", ""),
         s3_endpoint=e("S3_ENDPOINT_URL", ""),
-        graph_version=e("META_GRAPH_VERSION", "v21.0"),
+        graph_version=e("META_GRAPH_VERSION", "v26.0"),
         llm_base_url=e("LLM_BASE_URL", "").rstrip("/"),
         llm_api_key=e("LLM_API_KEY", ""),
         llm_model=e("LLM_MODEL", ""),
@@ -87,6 +87,8 @@ def load_config(**overrides) -> Config:
             raise RuntimeError(f"Set these before running in production: {', '.join(weak)}")
     if cfg.is_prod and not cfg.is_sandbox and "TRUSTED_PROXY_HOPS" not in os.environ:
         raise RuntimeError("Set TRUSTED_PROXY_HOPS (0 if there is no proxy), so logged client IPs are right")
+    if cfg.public_base_url == "auto" and (cfg.is_prod or not cfg.is_sandbox):
+        raise RuntimeError("PUBLIC_BASE_URL=auto is only for demos; set the real https address")
     if cfg.is_prod and cfg.is_sandbox:
         raise RuntimeError("Set INTEGRATION_MODE=live in production; sandbox sends nothing")
     return cfg

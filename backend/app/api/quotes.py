@@ -102,7 +102,9 @@ def thread(phone):
     return ok([{"id": str(m.id), "direction": m.direction, "kind": m.kind, "body": m.body, "status": m.status,
                 "buttons": m.payload_json.get("buttons", []), "at": iso(m.created_at),
                 "document": f"/api/files/{m.payload_json['document']}" if m.payload_json.get("document") else "",
-                "filename": m.payload_json.get("filename", "")} for m in reversed(rows)])
+                "filename": m.payload_json.get("filename", ""), "error": m.payload_json.get("error", ""),
+                "saving": bool(m.payload_json.get("media")) and not m.payload_json.get("document")
+                and not m.payload_json.get("error")} for m in reversed(rows)])
 
 
 @bp.post("/inbox/<phone>/reply")
@@ -114,6 +116,14 @@ def reply(phone):
         raise AppError("Conversation not found", 404, "NOT_FOUND")
     session.current_state = "human"  # a staff reply takes the chat from the bot
     whatsapp.send(e164, text(body(), "text", 4000, "Type a message."))
+    db.commit()
+    return ok()
+
+
+@bp.post("/inbox/messages/<message_id>/retry")
+@roles("counter_staff", "designer")
+def retry(message_id):
+    whatsapp.retry(svc.find(WhatsAppMessage, message_id, "Message", lock=True))
     db.commit()
     return ok()
 

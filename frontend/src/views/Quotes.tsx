@@ -11,7 +11,7 @@ export default function Quotes() {
 }
 
 type Session = { phone: string; name: string; state: string; last_at: string }
-type Msg = { id: string; direction: string; body: string; at: string; status: string; document: string; filename: string; buttons: { id: string; title: string }[] }
+type Msg = { id: string; direction: string; body: string; at: string; status: string; error: string; saving: boolean; document: string; filename: string; buttons: { id: string; title: string }[] }
 const stateLabel = (s: string) => s === 'human' ? 'Needs you' : s === 'quoted' ? 'Quoted' : s === 'ordered' ? 'Ordered' : 'Bot is asking'
 
 function Inbox() {
@@ -33,8 +33,10 @@ function Inbox() {
       <div className="flex min-h-72 min-w-0 flex-col md:min-h-0">{!phone ? <div className="m-auto"><Empty icon={MessageSquare}>Choose a conversation to read it and reply.</Empty></div> : <>
         <p className="border-b border-rule px-4 py-3 font-semibold">{list.data?.find(s => s.phone === phone)?.name || phone}</p>
         <div ref={end} tabIndex={0} role="log" aria-label="Messages" className="flex flex-1 flex-col gap-2 overflow-y-auto p-4 max-md:max-h-72">{thread.data?.map(m => { const mine = m.direction !== 'in'; return <div key={m.id} className={`max-w-[85%] rounded-[18px] px-3.5 py-2 break-words whitespace-pre-line ${mine ? 'self-end rounded-br-[5px] bg-accent-fill text-white' : 'self-start rounded-bl-[5px] bg-fill'}`}>
-          {m.body}{m.document && <a className="mt-1 block font-semibold underline" href={m.document} target="_blank" rel="noreferrer">{m.filename}</a>}
-          {m.buttons.length > 0 && <p className="mt-1 text-sm">Buttons: {m.buttons.map(b => b.title).join(', ')}</p>}<span className={`mt-0.5 block text-xs ${mine ? '' : 'text-quiet'}`}>{when(m.at)}{m.status === 'queued' && ', sending'}</span></div> })}</div>
+          {m.body}{m.document && <Attachment m={m} />}{m.saving && <p className="mt-1 text-sm">Saving this file…</p>}
+          {m.buttons.length > 0 && <p className="mt-1 text-sm">Buttons: {m.buttons.map(b => b.title).join(', ')}</p>}<span className={`mt-0.5 block text-xs ${mine ? '' : 'text-quiet'}`}>{when(m.at)}{{ queued: ', sending', delivered: ', delivered', read: ', read' }[m.status]}</span>
+          {m.error && <p role="alert" className="mt-1.5 rounded-md bg-stop-tint px-2.5 py-1.5 text-sm text-stop">{mine ? 'Not delivered: ' : 'Problem: '}{m.error}.
+            {m.status === 'failed' && <button className="ml-1 font-semibold underline" disabled={busy} onClick={() => run(() => api(`/inbox/messages/${m.id}/retry`, { json: {} }), 'Sending again')}>Try again</button>}</p>}</div> })}</div>
         <form className="flex gap-2 border-t border-rule p-3" onSubmit={e => { e.preventDefault(); const f = e.currentTarget; run(() => api(`/inbox/${encodeURIComponent(phone)}/reply`, { json: formObject(f) })).then(r => { if (r !== undefined) f.reset() }) }}>
           <input name="text" className="field rounded-full px-4" aria-label="Reply as staff" placeholder="Reply as staff" required /><button className="btn btn-main size-11 shrink-0 rounded-full p-0" aria-label="Send" disabled={busy}><ArrowUp size={20} /></button></form></>}</div>
     </div>
@@ -47,6 +49,13 @@ function Inbox() {
   </section>
 }
 
+/** Customers' photos and voice notes open in the chat; anything else is a link. */
+function Attachment({ m }: { m: Msg }) {
+  if (/\.(jpe?g|png|webp)$/.test(m.document)) return <a href={m.document} target="_blank" rel="noreferrer"><img src={m.document} alt={m.filename} loading="lazy" className="mt-1.5 max-h-56 rounded-md bg-white" /></a>
+  if (/\.(ogg|mp3|m4a|aac)$/.test(m.document)) return <audio controls preload="none" src={m.document} className="mt-1.5 max-w-full" />
+  return <a className="mt-1 block font-semibold underline" href={m.document} target="_blank" rel="noreferrer">{m.filename}</a>
+}
+
 const Avatar = ({ name }: { name: string }) => <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-accent-tint text-sm font-semibold text-accent">
   {name ? name.split(/\s+/).slice(0, 2).map(w => [...w][0]).join('').toUpperCase() : <User size={18} />}</span>
 
@@ -55,7 +64,7 @@ function Calculator() {
   const [spec, setSpec] = useState<Record<string, any>>({ unit: 'feet', quantity: '1', addons: [] }), [who, setWho] = useState({ customer_name: '', phone: '' })
   const { run, busy } = useAction()
   const item = items.data?.find(i => i.id === spec.item_id), line = JSON.stringify(spec)
-  const ready = item && (item.pricing_type !== 'per_sqft' || (spec.width && spec.height)) && spec.quantity
+  const ready = item && (item.pricing_type !== 'per_sqft' || (spec.width && spec.height)) && (item.pricing_type !== 'sheet_laser' || spec.minutes) && spec.quantity
   const price = useQuery({ queryKey: ['calc', line], queryFn: () => api('/quotes/calculate', { json: { lines: [spec] } }), enabled: !!ready })
   const set = (k: string) => (e: any) => setSpec({ ...spec, [k]: e.target.value })
   const sizes = item?.pricing_type === 'tiered_unit' ? Object.keys(item.tiers) : [], thick = item?.pricing_type === 'sheet_laser' ? Object.keys(item.tiers.thickness_rates) : []
@@ -67,6 +76,7 @@ function Calculator() {
     {item?.pricing_type === 'per_sqft' && <div className="grid grid-cols-3 gap-2">{n('width', 'Width')}{n('height', 'Height')}<Field label="Unit"><Select value={spec.unit} options={opt(['feet', 'inches', 'cm', 'mm'])} onChange={set('unit')} /></Field></div>}
     {sizes.length > 0 && <Field label="Size"><Select value={spec.size ?? sizes[0]} options={opt(sizes)} onChange={set('size')} /></Field>}
     {thick.length > 0 && <div className="grid grid-cols-3 gap-2"><Field label="Thickness"><Select value={spec.thickness ?? thick[0]} options={opt(thick)} onChange={set('thickness')} /></Field>{n('sheets', 'Sheets')}{n('minutes', 'Laser min')}</div>}
+    {thick.length > 0 && !spec.minutes && <p className="text-sm text-quiet">Enter the laser minutes to see the price.</p>}
     {item && item.pricing_type !== 'custom_quote' && <Field label="Quantity"><input className="field" type="number" min={1} value={spec.quantity} onChange={set('quantity')} /></Field>}
     {item?.addons.map(a => <label key={a.name} className="flex min-h-11 items-center gap-3 first-letter:uppercase"><input type="checkbox" className="switch" checked={spec.addons.includes(a.name)} onChange={e => setSpec({ ...spec, addons: e.target.checked ? [...spec.addons, a.name] : spec.addons.filter((x: string) => x !== a.name) })} />
       {a.name.replace(/_/g, ' ')}, {inr(a.rate)} per {a.per}</label>)}

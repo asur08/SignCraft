@@ -136,6 +136,8 @@ def to_quote(e: Enquiry, d: dict) -> tuple[Quote, object]:
     data = {k: (_plain(v) if isinstance(v, Decimal) else v) for k, v in data.items() if v not in (None, "")}
     spec = intake.spec_from(data, item)
     spec.update({k: d[k] for k in ("sheets", "minutes") if d.get(k) not in (None, "")})
+    if item.pricing_type == "sheet_laser" and "minutes" not in spec:
+        raise AppError("Enter the laser minutes, so the price covers the cutting.")
     line = pricing.price_line(item, spec, tax.charges_gst(whatsapp.current_tenant()))
     if line["requires_site_visit"]:
         raise AppError("This item needs a site visit. Call the customer and price it by hand.")

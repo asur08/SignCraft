@@ -7,6 +7,7 @@ from ..errors import AppError
 from ..models import ArtworkVersion, Customer, Job, Notification, Payment, User
 from ..services import jobs as svc
 from ..services import nlp, storage
+from ..services.gst import rate as gst_rate
 from .common import artwork_json, body, job_json, ok, payment_json, roles, text, upload
 
 bp = Blueprint("jobs", __name__)
@@ -50,7 +51,7 @@ def create():
     job = svc.create_job(
         customer=customer, title=text(d, "title", 200, "Give the job a title."), category=text(d, "category", 40),
         total=d.get("total_amount") or 0, quantity=d.get("quantity") or 1, specs=text(d, "specifications", 5000),
-        due_at=svc.parse_due(d.get("due_at")), machine=d.get("machine"), gst_percent=d.get("gst_percent", 18),
+        due_at=svc.parse_due(d.get("due_at")), machine=d.get("machine"), gst_percent=gst_rate(d.get("gst_percent", 18)),
         hsn=d.get("hsn_code"))
     advance = pricing.num(d.get("advance_paid") or 0, "Advance")
     if advance > 0:

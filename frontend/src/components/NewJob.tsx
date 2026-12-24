@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Mic, Wand2 } from 'lucide-react'
-import { api, CATEGORIES, MACHINES, MODES } from '../lib/api'
+import { api, CATEGORIES, GST_RATES, MACHINES, MODES } from '../lib/api'
 import { Dialog, Field, formObject, Select, useAction, useToast } from './ui'
 import { useMe } from './Shell'
 
@@ -55,7 +55,7 @@ export default function NewJob({ onClose }: { onClose: () => void }) {
         <Field label="Specs and notes" className="sm:col-span-2"><textarea className="field" rows={2} {...on('specifications')} /></Field></Group>
       <Group title="Money">
         <Field label={gst ? 'Total amount, with GST' : 'Total amount'}><input className="field" type="number" min={0} step="0.01" required {...on('total_amount')} /></Field>
-        {gst && <><Field label="GST included"><Select name="gst_percent" defaultValue="18" options={{ 0: '0%', 5: '5%', 12: '12%', 18: '18%' }} /></Field>
+        {gst && <><Field label="GST included"><Select name="gst_percent" defaultValue="18" options={GST_RATES} /></Field>
           <Field label="HSN or SAC code" hint="Optional. Printed on the tax invoice."><input className="field" name="hsn_code" inputMode="numeric" pattern="\d{4}(\d{2}){0,2}" title="4, 6 or 8 digits" /></Field></>}
         <Field label="Advance paid"><input className="field" type="number" min={0} step="0.01" {...on('advance_paid')} /></Field>
         <Field label="Paid by"><Select required={Number(v.advance_paid) > 0} empty="Choose one" options={MODES} {...on('payment_mode')} /></Field></Group>

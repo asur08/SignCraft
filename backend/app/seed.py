@@ -1,14 +1,17 @@
 """Idempotent demo data: python -m app.seed. The only file that may name a tenant."""
+import io
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+from PIL import Image, ImageDraw
 from sqlalchemy import select
 from werkzeug.security import generate_password_hash
 
 from . import create_app
 from .db import db, system_scope, tenant_scope
-from .engines import merge
-from .models import Job, Payment, RateCardItem, Tenant, User, utcnow
+from .engines import merge, pricing
+from .models import Job, Payment, RateCardItem, Tenant, User, WhatsAppMessage, WhatsAppSession, utcnow
+from .services import enquiries, gst, intake, whatsapp
 from .services import jobs as svc
 from .services.security import encrypt
 
@@ -46,8 +49,8 @@ RATES = [
     ("trophies_mementos", "Acrylic Star Trophy", "tiered_unit", 0, 0,
      {"6-inch": slabs(280, 230, 190), "8-inch": slabs(350, 290, 240), "10-inch": slabs(450, 380, 320)}, [], 18),
     ("trophies_mementos", "Wooden Memento Plaque", "tiered_unit", 0, 0,
-     {"8-inch": slabs(380, 340, 300), "10-inch": slabs(480, 430, 390)}, [addon("gift box", 40, "piece")], 12),
-    ("uv_gifts", "UV Printed Ceramic Mug", "tiered_unit", 0, 0, {"11 oz": slabs(220, 180, 150)}, [], 12),
+     {"8-inch": slabs(380, 340, 300), "10-inch": slabs(480, 430, 390)}, [addon("gift box", 40, "piece")], 5),
+    ("uv_gifts", "UV Printed Ceramic Mug", "tiered_unit", 0, 0, {"11 oz": slabs(220, 180, 150)}, [], 5),
     ("laser_cutting", "Acrylic Laser Cutting", "sheet_laser", 12, 0,
      {"thickness_rates": {"3mm": "900", "5mm": "1500", "8mm": "2600"}}, [], 18),
     ("print_stationery", "Visiting Cards (box of 100)", "tiered_unit", 0, 0,
@@ -60,8 +63,8 @@ JOBS = [
     ("9847011002", "Fr. Mathew Paul", "St. Albert's School", "Arts festival trophies", "trophies_mementos", "laser", 15, 6160, 3000, 26, "proof_sent"),
     ("9847011003", "Reshma Varghese", "Bloom Cafe", "Menu board, vinyl on sunboard", "flex_signage", "flex_eco", 1, 1534, 800, 20, "designing"),
     ("9847011004", "Abdul Rahman", "Rahman Textiles", "Acrylic name board cutting", "laser_cutting", "laser", 1, 4720, 4720, -2, "approved_production"),
-    ("9847011005", "Deepa Thomas", "Rotary Club Cochin", "Wooden mementos 8 inch", "trophies_mementos", "uv_print", 25, 9520, 4000, 5, "ready_pickup"),
-    ("9847011006", "Nikhil George", "Marine Drive Runners", "Printed mugs", "uv_gifts", "uv_print", 30, 6048, 6048, -24, "delivered"),
+    ("9847011005", "Deepa Thomas", "Rotary Club Cochin", "Wooden mementos 8 inch", "trophies_mementos", "uv_print", 25, 8925, 4000, 5, "ready_pickup"),
+    ("9847011006", "Nikhil George", "Marine Drive Runners", "Printed mugs", "uv_gifts", "uv_print", 30, 5670, 5670, -24, "delivered"),
 ]
 
 
@@ -102,7 +105,7 @@ def _jobs():
     now = datetime.now().astimezone()
     for phone, name, company, title, cat, machine, qty, total, adv, hours, status in JOBS:
         customer = svc.get_or_create_customer(name, phone, company)
-        gst = 12 if cat in ("uv_gifts", "trophies_mementos") else 18
+        gst = 5 if "ooden" in title or cat == "uv_gifts" else 18
         job = svc.create_job(customer=customer, title=title, category=cat, machine=machine, quantity=qty,
                              total=Decimal(total), due_at=now + timedelta(hours=hours), gst_percent=gst)
         if adv:
@@ -118,6 +121,50 @@ def _jobs():
             svc.move_job(job, status)
         else:
             job.status = status
+
+
+def _logo_photo() -> bytes:
+    img = Image.new("RGB", (640, 420), "#F4EFE4")
+    d = ImageDraw.Draw(img)
+    d.ellipse((220, 60, 420, 260), fill="#7A3E1D")
+    d.ellipse((265, 105, 375, 215), fill="#F4EFE4")
+    d.rounded_rectangle((120, 300, 520, 350), 25, fill="#7A3E1D")
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+def _says(phone, name, text, button="", photo=None):
+    """One customer message, answered by the real bot."""
+    msg = WhatsAppMessage(customer_phone=phone, direction="in", body=text or whatsapp.media_name("image"),
+                          kind="image" if photo else "button" if button else "text", status="received", payload_json={})
+    db.add(msg)
+    db.flush()
+    if photo:
+        whatsapp.attach(msg, photo, "image/png", "logo.png")
+    intake.handle_message(phone, text, name=name, button_id=button, media="image" if photo else "")
+
+
+def _chats():
+    """Sample conversations, estimates and an online enquiry, so no screen of the demo is empty."""
+    biju, sr, cafe = "+919847012001", "+919847012002", "+919847012003"
+    for text in ("Hi", "Star flex venam 10 x 4 adi", "2", "Saturday 4pm"):
+        _says(biju, "Biju Varma", text)
+    for text in ("Trophies", "Acrylic star", "8 inch", "40 pcs", "in 6 days"):
+        _says(sr, "Sr. Annie, Little Flower School", text)
+    _says(sr, "", "Talk to Designer", "talk_designer")
+    _says(cafe, "Faisal, Beach Road Cafe", "Can you make mugs with this logo?", photo=_logo_photo())
+    _says(cafe, "", "50 pcs")
+    items = {i.name: i for i in db.scalars(select(RateCardItem))}
+    customer = svc.get_or_create_customer("Leena Jacob", "9847012004", "Jacob & Sons Jewellers")
+    charge = gst.charges_gst(whatsapp.current_tenant())
+    intake.make_quote(customer, [
+        pricing.price_line(items["Backlit Flex"], {"width": "12", "height": "4", "unit": "feet", "quantity": 1,
+                                                   "addons": ["wooden_frame"]}, charge),
+        pricing.price_line(items["Visiting Cards (box of 100)"], {"quantity": 5}, charge)], "counter")
+    enquiries.submit({"name": "Manoj Pillai", "phone": "9847012005", "item_id": items["Vinyl + 3mm Sunboard"].id,
+                      "width": "3", "height": "2", "unit": "feet", "quantity": 4,
+                      "notes": "Direction boards for our clinic, English and Malayalam"}, None, "127.0.0.1")
 
 
 def run() -> None:
@@ -144,6 +191,9 @@ def run() -> None:
         db.flush()
         if not db.scalar(select(Job.id).limit(1)):
             _jobs()
+        db.flush()
+        if not db.scalar(select(WhatsAppSession.id).limit(1)):
+            _chats()
         db.flush()
     hub, _ = _tenant(name="Kochi Print Hub", slug="kochi-print-hub", email="owner@kochiprinthub.in")
     _user(hub, "Hub Owner", "owner@kochiprinthub.in", "owner")

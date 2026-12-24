@@ -1,6 +1,6 @@
 import re
 
-from flask import Blueprint, current_app, g, session
+from flask import Blueprint, g, session
 from sqlalchemy import select
 from werkzeug.security import generate_password_hash
 
@@ -8,7 +8,7 @@ from ..db import db, system_scope
 from ..errors import AppError
 from ..models import ROLES, User
 from ..services import razorpay, whatsapp
-from ..services.security import encrypt
+from ..services.security import base_url, encrypt
 from ..services.jobs import find
 from .auth import check_password
 from .common import body, iso, ok, roles, text
@@ -23,7 +23,7 @@ SECRETS = ("whatsapp_access_token", "whatsapp_app_secret", "whatsapp_verify_toke
 
 
 def settings_json(t):
-    base = current_app.config["SC"].public_base_url
+    base = base_url()
     return {**{k: getattr(t, k) for k in (*PLAIN, *URLS, "gstin", "gst_composition", "primary_color", "slug",
                                           "subscription_plan", "subscription_status")},
             "trial_ends_at": iso(t.trial_ends_at) if t.subscription_plan == "trial" else None,

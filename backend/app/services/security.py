@@ -3,7 +3,7 @@ import hashlib
 import hmac
 
 from cryptography.fernet import Fernet, InvalidToken
-from flask import current_app
+from flask import current_app, has_request_context, request
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from ..errors import AppError
@@ -13,6 +13,13 @@ LINK_MAX_AGE = 60 * 60 * 24 * 14
 
 def cfg():
     return current_app.config["SC"]
+
+
+def base_url() -> str:
+    """Address for links we hand out. "auto" (demos only) uses whatever address the page was opened on."""
+    if cfg().public_base_url != "auto":
+        return cfg().public_base_url
+    return request.url_root.rstrip("/") if has_request_context() else "http://localhost:8000"
 
 
 def encrypt(value: str) -> str:
@@ -39,7 +46,7 @@ def _links():
 
 
 def public_file_url(key: str) -> str:
-    return f"{cfg().public_base_url}/api/public/files/{_links().dumps(key)}"
+    return f"{base_url()}/api/public/files/{_links().dumps(key)}"
 
 
 def read_file_token(token: str) -> str:

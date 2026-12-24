@@ -9,6 +9,7 @@ from ..engines.pricing import to_json
 from ..errors import AppError
 from ..services import jobs as job_service
 from ..services import storage
+from ..services.security import base_url
 
 limiter = Limiter(get_remote_address, storage_uri="memory://")  # ponytail: per-process; use Redis with many workers
 
@@ -98,8 +99,9 @@ def job_json(j, customer, art=None):
 
 
 def payment_json(p):
+    ours = p.link_url.endswith(f"/pay/{p.razorpay_payment_link_id}")  # our own page: follow the current address
     return {"id": str(p.id), "amount": p.amount, "type": p.payment_type, "mode": p.payment_mode, "status": p.status,
-            "link_id": p.razorpay_payment_link_id, "link": p.link_url, "paid_at": iso(p.paid_at)}
+            "link_id": p.razorpay_payment_link_id, "link": f"{base_url()}/pay/{p.razorpay_payment_link_id}" if ours else p.link_url, "paid_at": iso(p.paid_at)}
 
 
 def quote_json(q, customer):

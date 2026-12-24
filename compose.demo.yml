@@ -7,14 +7,22 @@ services:
       POSTGRES_DB: signcraft
       POSTGRES_HOST_AUTH_METHOD: trust # demo only; the port is not published
     volumes: ["demo_pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U signcraft"]
+      interval: 2s
+      retries: 30
   app:
     build: .
-    depends_on: [db]
+    image: signcraft-app
+    depends_on:
+      db: { condition: service_healthy }
     ports: ["127.0.0.1:8000:8000"]
+    command: sh -c "alembic upgrade head && python -m app.seed && exec gunicorn app.wsgi:app --bind 0.0.0.0:8000 --workers 1 --threads 8 --timeout 120"
     environment:
       APP_ENV: development
       INTEGRATION_MODE: sandbox
       DATABASE_URL: postgresql+psycopg://signcraft@db:5432/signcraft
+      PUBLIC_BASE_URL: auto # links to proofs and payments follow the tunnel's address
       TRUSTED_PROXY_HOPS: "1"
     volumes: ["demo_files:/app/storage"]
 volumes:

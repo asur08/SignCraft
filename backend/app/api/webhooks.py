@@ -12,6 +12,7 @@ from ..db import current_tenant_id, db, tenant_scope
 from ..errors import AppError
 from ..models import Tenant, WhatsAppMessage
 from ..services import intake
+from ..services import whatsapp as wa
 from ..services.jobs import capture_link
 from ..services.nlp import normalize_phone
 from ..services.security import cfg, decrypt, valid_hmac
@@ -48,33 +49,40 @@ def verify(slug):
     return Response(request.args.get("hub.challenge", ""), mimetype="text/plain")
 
 
-def ingest(phone: str, text: str, name: str, message_id: str, button_id: str = "") -> bool:
+def ingest(phone: str, text: str, name: str, message_id: str, button_id: str = "", kind: str = "text",
+           media: dict | None = None) -> bool:
     """Log and handle one message inside tenant scope. False when it was seen before."""
     e164 = normalize_phone(phone)
     if not e164:
         return False
     new_id = db.scalar(insert(WhatsAppMessage).values(
-        tenant_id=current_tenant_id(), customer_phone=e164, direction="in", kind="button" if button_id else "text", body=text,
-        payload_json={}, provider_message_id=message_id, status="received").on_conflict_do_nothing().returning(WhatsAppMessage.id))
+        tenant_id=current_tenant_id(), customer_phone=e164, direction="in", kind="button" if button_id else kind,
+        body=text or wa.media_name(kind), payload_json={"media": media} if media else {}, provider_message_id=message_id, status="received").on_conflict_do_nothing().returning(WhatsAppMessage.id))
     if new_id is None:
         db.rollback()
         return False
-    intake.handle_message(e164, text, name=name, button_id=button_id)
+    if media:
+        wa.fetch_later(db.get_one(WhatsAppMessage, new_id))
+    intake.handle_message(e164, text, name=name, button_id=button_id, media=kind if media else "")
     db.commit()
     return True
 
 
-def _read(msg: dict) -> tuple[str, str]:
+def _read(msg: dict) -> tuple[str, str, dict | None]:
+    """(text, button id, attached file)."""
     kind = msg.get("type")
     if kind == "text":
-        return str(msg["text"]["body"])[:4000], ""
+        return str(msg["text"]["body"])[:4000], "", None
     if kind == "interactive" and "button_reply" in msg["interactive"]:
         r = msg["interactive"]["button_reply"]
-        return str(r.get("title", "")), str(r.get("id", ""))
+        return str(r.get("title", "")), str(r.get("id", "")), None
     if kind == "button":
-        return str(msg["button"].get("text", "")), str(msg["button"].get("payload", ""))
+        return str(msg["button"].get("text", "")), str(msg["button"].get("payload", "")), None
     media = msg.get(kind) if isinstance(msg.get(kind), dict) else {}
-    return str(media.get("caption") or f"[{kind}]")[:4000], ""
+    if kind in wa.MEDIA_NAMES and media.get("id"):
+        return str(media.get("caption") or "")[:4000], "", {
+            "id": str(media["id"]), "mime": str(media.get("mime_type", ""))[:100], "filename": str(media.get("filename", ""))[:160]}
+    return str(media.get("caption") or f"[{kind}]")[:4000], "", None
 
 
 @bp.post("/webhooks/whatsapp/<slug>")
@@ -91,9 +99,15 @@ def whatsapp(slug):
                 if value.get("metadata", {}).get("phone_number_id") != t.whatsapp_phone_number_id:
                     continue
                 names = {c.get("wa_id"): c.get("profile", {}).get("name", "") for c in value.get("contacts", [])}
+                for status in value.get("statuses", []):
+                    wa.record_status(status)
+                    db.commit()
                 for msg in value.get("messages", []):
-                    text, button = _read(msg)
-                    ingest(msg["from"], text, names.get(msg["from"], ""), msg["id"], button)
+                    if msg.get("type") == "reaction":  # a thumbs-up needs no answer
+                        continue
+                    text, button, media = _read(msg)
+                    ingest(msg["from"], text, names.get(msg["from"], ""), msg["id"], button,
+                           msg["type"] if media else "text", media)
     return ok()
 
 

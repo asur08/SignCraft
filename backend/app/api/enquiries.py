@@ -1,5 +1,5 @@
 """The shop's shareable order form (no login) and the staff side that turns enquiries into estimates."""
-from flask import Blueprint, current_app, request
+from flask import Blueprint, request
 from sqlalchemy import select
 
 from ..db import db, system_scope, tenant_scope
@@ -8,6 +8,7 @@ from ..models import Enquiry, Tenant
 from ..services import enquiries as svc
 from ..services import razorpay, whatsapp
 from ..services.jobs import find
+from ..services.security import base_url
 from .common import body, file_url, iso, limiter, ok, quote_json, roles, upload
 
 bp = Blueprint("enquiries", __name__)
@@ -22,7 +23,7 @@ def _shop(slug: str) -> Tenant:
 
 
 def order_link(slug: str) -> str:
-    return f"{current_app.config['SC'].public_base_url}/order/{slug}"
+    return f"{base_url()}/order/{slug}"
 
 
 @bp.get("/public/enquiry/<slug>")
