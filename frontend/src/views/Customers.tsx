@@ -1,18 +1,18 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Users } from 'lucide-react'
-import { api, inr, STATES, type Customer, type Job } from '../lib/api'
+import { api, inr, STATES, tel, type Customer, type Job } from '../lib/api'
 import { Dialog, Empty, Field, formObject, Select, State, useAction } from '../components/ui'
 
 export default function Customers() {
   const q = useQuery({ queryKey: ['customers'], queryFn: () => api<Customer[]>('/customers') }), [open, setOpen] = useState(''), [find, setFind] = useState('')
   const rows = q.data?.filter(c => `${c.name} ${c.company_name} ${c.phone}`.toLowerCase().includes(find.toLowerCase())) ?? []
   const owed = q.data?.reduce((s, c) => s + Number(c.outstanding), 0) ?? 0
-  return <div className="page"><header className="mb-5 flex flex-wrap items-end justify-between gap-4"><div><h1>Customers and ledger</h1><p className="mt-4 text-quiet">Customers owe you</p><p className={`text-4xl font-semibold tracking-tight tabular-nums ${owed > 0 ? 'text-stop' : 'text-go'}`}>{inr(owed)}</p></div>
+  return <div className="page"><header className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><h1>Customers and ledger</h1><p className="mt-3 text-quiet">Customers owe you</p><p className={`text-4xl font-bold tabular-nums ${owed > 0 ? 'text-stop' : 'text-go'}`}>{inr(owed)}</p></div>
     <input className="field w-full sm:w-72" type="search" aria-label="Search customers" placeholder="Search name or phone" value={find} onChange={e => setFind(e.target.value)} /></header>
-    <State q={q}><div className="panel @container">{!rows.length ? <Empty icon={Users}>{find ? 'No customers match. Try another name or number.' : 'Customers appear here after their first job or quote.'}</Empty> : <table className="stack w-full text-left"><thead><tr className="border-b border-rule">{['Customer', 'WhatsApp', 'Orders', 'Paid so far', 'Owes', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
-      <tbody>{rows.map(c => <tr key={c.id} className="border-b border-rule last:border-0"><td className="p-2"><span className="font-medium">{c.name}</span>{c.company_name && <span className="block text-sm text-quiet">{c.company_name}</span>}</td><td data-label="WhatsApp" className="p-2">{c.phone}</td><td data-label="Orders" className="p-2">{c.total_orders}</td><td data-label="Paid so far" className="p-2">{inr(c.total_spend)}</td>
-        <td data-label="Owes" className={`p-2 font-semibold ${Number(c.outstanding) > 0 ? 'text-stop' : 'text-go'}`}>{inr(c.outstanding!)}</td><td className="p-2 text-right"><button className="btn btn-plain" aria-label={`Open ${c.name}`} onClick={() => setOpen(c.id)}>Open</button></td></tr>)}</tbody></table>}</div></State>
+    <State q={q}><div className="panel @container">{!rows.length ? <Empty icon={Users}>{find ? 'No customers match. Try another name or number.' : 'Customers appear here after their first job or quote.'}</Empty> : <table className="stack w-full text-left"><thead><tr className="border-b border-rule">{['Customer', 'WhatsApp', 'Orders', 'Paid so far', 'Owes', ''].map(h => <th key={h} className={`p-2 ${['Orders', 'Paid so far', 'Owes'].includes(h) ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
+      <tbody>{rows.map(c => <tr key={c.id} className="border-b border-rule last:border-0"><td className="p-2"><span className="font-semibold">{c.name}</span>{c.company_name && <span className="block text-sm text-quiet">{c.company_name}</span>}</td><td data-label="WhatsApp" className="p-2">{tel(c.phone)}</td><td data-label="Orders" className="p-2 text-right">{c.total_orders}</td><td data-label="Paid so far" className="p-2 text-right">{inr(c.total_spend)}</td>
+        <td data-label="Owes" className={`p-2 text-right ${Number(c.outstanding) > 0 ? 'font-bold text-stop' : 'text-quiet'}`}>{inr(c.outstanding!)}</td><td className="p-2 text-right"><button className="btn btn-plain" aria-label={`Open ${c.name}`} onClick={() => setOpen(c.id)}>Open</button></td></tr>)}</tbody></table>}</div></State>
     {open && <Detail id={open} onClose={() => setOpen('')} />}</div>
 }
 

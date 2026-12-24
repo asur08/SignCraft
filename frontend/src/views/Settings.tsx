@@ -5,8 +5,10 @@ import { Dialog, Field, formObject, Select, State, useAction } from '../componen
 import { ShareOrderForm } from '../components/Enquiries'
 
 const ROLES = { owner: 'Owner', designer: 'Designer', counter_staff: 'Counter staff', machine_operator: 'Machine operator' }
-const SHOP: [string, string, string?][] = [['name', 'Business name'], ['tagline', 'Tagline'], ['owner_name', 'Owner'], ['phone', 'Phone'], ['email', 'Email', 'email'], ['address', 'Address'], ['shop_hours', 'Shop hours'], ['gstin', 'GSTIN'], ['upi_id', 'UPI ID'],
-  ['google_maps_url', 'Google Maps link', 'url'], ['google_review_url', 'Google Business review link', 'url'], ['logo_url', 'Logo link', 'url'], ['primary_color', 'Brand colour', 'color']]
+const SHOP: [string, [string, string, string?][]][] = [['On your bills and customer pages', [['name', 'Business name'], ['tagline', 'Tagline'], ['owner_name', 'Owner'], ['phone', 'Phone'], ['email', 'Email', 'email'], ['address', 'Address'], ['shop_hours', 'Shop hours'],
+  ['logo_url', 'Logo link', 'url'], ['primary_color', 'Brand colour', 'color']]],
+  ['Links we send customers', [['google_maps_url', 'Google Maps link', 'url'], ['google_review_url', 'Google Business review link', 'url']]],
+  ['Payments and tax', [['upi_id', 'UPI ID'], ['gstin', 'GSTIN']]]]
 const KEYS: [string, [string, string, boolean][]][] = [
   ['WhatsApp Cloud API', [['whatsapp_phone_number_id', 'Phone number ID', false], ['whatsapp_access_token', 'Access token', true], ['whatsapp_app_secret', 'App secret', true], ['whatsapp_verify_token', 'Verify token', true]]],
   ['Razorpay', [['razorpay_key_id', 'Key ID', false], ['razorpay_key_secret', 'Key secret', true], ['razorpay_webhook_secret', 'Webhook secret', true]]]]
@@ -20,10 +22,10 @@ export default function Settings() {
   const save = (e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); const f = e.currentTarget, json: Record<string, unknown> = formObject(f); if (f.id === 'shop') json.gst_composition = json.gst_composition === 'on'; run(() => api('/settings', { method: 'PUT', json }), 'Settings saved').then(ok => ok && f.querySelectorAll<HTMLInputElement>('[type=password]').forEach(i => { i.value = '' })) }
   const plan = async (p: string) => { const r = await run(() => api('/billing/subscribe', { json: { plan: p } }), 'Subscription started. Your plan changes once payment is confirmed.'); if (r?.url) location.href = r.url }
   return <div className="page ml-0 max-w-5xl"><h1 className="mb-5">Agency settings</h1><State q={q}>{s && <div className="grid items-start gap-6 md:grid-cols-[10rem_minmax(0,1fr)]">
-    <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto md:sticky md:top-8 md:flex-col">{SECTIONS.map(([id, l]) => <a key={id} href={`#${id}`} className="flex min-h-11 items-center rounded-md px-3 text-sm font-medium whitespace-nowrap text-quiet transition-colors hover:bg-fill hover:text-ink">{l}</a>)}</nav>
+    <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto md:sticky md:top-8 md:flex-col">{SECTIONS.map(([id, l]) => <a key={id} href={`#${id}`} className="flex min-h-11 items-center rounded-md px-3 font-medium whitespace-nowrap text-quiet transition-colors hover:bg-fill hover:text-ink">{l}</a>)}</nav>
     <div className="grid min-w-0 gap-9">
-    <form id="shop" className="scroll-mt-6" onSubmit={save}><h2 className="mb-3">Your shop</h2><div className="group-list">{SHOP.map(([k, l, t]) => <Field key={k} label={l} className="row"><input className={`field ${t === 'color' ? 'h-11 max-w-24 p-1' : ''}`} name={k} type={t ?? 'text'} defaultValue={s[k]} required={k === 'name'} /></Field>)}</div>
-      <p className="mt-3 text-sm text-quiet">Not registered for GST? Leave GSTIN empty. Most shops with sales under ₹40 lakh a year don't need it. Quotes then add no GST and bills are plain bills.</p>
+    <form id="shop" className="scroll-mt-6" onSubmit={save}><h2 className="mb-3">Your shop</h2>{SHOP.map(([title, fields]) => <fieldset key={title} className="mb-6"><legend className="mb-2 font-semibold">{title}</legend><div className="group-list">{fields.map(([k, l, t]) => <Field key={k} label={l} className="row"><input className={`field ${t === 'color' ? 'h-11 max-w-24 p-1' : ''}`} name={k} type={t ?? 'text'} defaultValue={s[k]} required={k === 'name'} /></Field>)}</div></fieldset>)}
+      <p className="-mt-3 max-w-prose text-sm text-quiet">Not registered for GST? Leave GSTIN empty. Most shops with sales under ₹40 lakh a year don't need it. Quotes then add no GST and bills are plain bills.</p>
       <label className="mt-3 flex items-center gap-3"><input type="checkbox" name="gst_composition" className="switch" defaultChecked={s.gst_composition} />Our GSTIN is under the composition scheme (we can't charge GST, so bills are bills of supply)</label>
       <button className="btn btn-main mt-4" disabled={busy}>Save shop details</button></form>
     <section id="order" className="scroll-mt-6"><h2 className="mb-3">Online order form</h2><div className="panel flex flex-wrap items-center justify-between gap-3"><p>Share one link or QR code. Customers pick from your rate card and their request lands on your board.</p><button className="btn" onClick={() => setSharing(true)}>Get link and QR code</button></div>{sharing && <ShareOrderForm onClose={() => setSharing(false)} />}</section>
@@ -43,7 +45,7 @@ function StaffRow({ u }: { u: User }) {
   return <li className={`flex flex-wrap items-center justify-between gap-2 ${u.active ? '' : 'text-quiet'}`}>
     <span className="font-medium">{u.name}{u.you && ' (you)'}{!u.active && <span className="pill ml-2 bg-fill text-quiet">Off</span>}<span className="block text-sm font-normal text-quiet">{u.email}</span></span>
     {u.you ? <span className="text-quiet">{ROLES[u.role as keyof typeof ROLES]}</span> : <span className="flex flex-wrap gap-2">
-      <Select aria-label={`Role for ${u.name}`} options={ROLES} value={u.role} disabled={busy} onChange={e => patch({ role: e.target.value }, 'Role changed')} />
+      <Select className="field w-48" aria-label={`Role for ${u.name}`} options={ROLES} value={u.role} disabled={busy} onChange={e => patch({ role: e.target.value }, 'Role changed')} />
       <button className="btn" disabled={busy} onClick={() => setReset(true)}>New password</button>
       <button className="btn" disabled={busy} onClick={() => patch({ active: !u.active }, u.active ? `${u.name} is switched off and logged out` : `${u.name} can log in again`)}>{u.active ? 'Switch off' : 'Switch on'}</button></span>}
     {reset && <Dialog title={`New password for ${u.name}`} onClose={() => setReset(false)}><form className="grid gap-4" onSubmit={e => { e.preventDefault(); const f = formObject(e.currentTarget); patch({ password: f.password }, 'Password changed. Tell them the new one.').then(ok => ok !== undefined && setReset(false)) }}>

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Copy, Inbox, Link2, Paperclip, Share2 } from 'lucide-react'
-import { api, CATEGORIES, inr, when, type Enquiry, type Quote, type RateItem } from '../lib/api'
+import { api, CATEGORIES, inr, tel, when, type Enquiry, type Quote, type RateItem } from '../lib/api'
 import { Dialog, Field, Select, useAction, useToast } from './ui'
 
 /** New requests from the shop's online order form, shown above the board until staff quote or close them. */
@@ -9,12 +9,11 @@ export function EnquiryStrip() {
   const q = useQuery({ queryKey: ['enquiries'], queryFn: () => api<Enquiry[]>('/enquiries'), refetchInterval: 15000 })
   const [open, setOpen] = useState<Enquiry | null>(null)
   if (!q.data?.length) return null
-  return <section aria-label="Online enquiries" className="mb-4 rounded-lg bg-accent-tint p-3">
-    <h2 className="mb-2 flex items-center gap-2 text-[15px]"><Inbox size={17} />Online enquiries<span className="text-quiet tabular-nums">{q.data.length}</span></h2>
-    <ul className="flex gap-2.5 overflow-x-auto pb-1">{q.data.map(e => <li key={e.id} className="w-64 shrink-0">
-      <button onClick={() => setOpen(e)} className="block h-full w-full rounded-lg bg-surface p-3 text-left shadow-card hover:shadow-hover">
-        <span className="block font-semibold">{e.name}</span><span className="block text-sm text-quiet">{e.summary}</span>
-        <span className="mt-1.5 block text-[13px] text-quiet">{e.due_at ? `Needed ${when(e.due_at)}` : 'No date given'}</span></button></li>)}</ul>
+  return <section aria-label="Online enquiries" className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-accent bg-accent-tint p-2 pl-3">
+    <h2 className="flex items-center gap-2 text-base text-accent"><Inbox size={20} />{q.data.length} new online {q.data.length === 1 ? 'enquiry' : 'enquiries'}</h2>
+    <ul className="flex min-w-0 flex-1 gap-2 overflow-x-auto max-md:basis-full">{q.data.map(e => <li key={e.id} className="shrink-0 max-md:max-w-72">
+      <button onClick={() => setOpen(e)} className="h-full rounded-md border border-rule bg-surface px-3 py-1.5 text-left transition-colors hover:border-edge">
+        <span className="block font-semibold">{e.name}{e.due_at && <span className="font-normal text-quiet">, needed {when(e.due_at)}</span>}</span><span className="block text-sm text-quiet">{e.summary}</span></button></li>)}</ul>
     {open && <EnquiryDialog e={open} onClose={() => setOpen(null)} />}
   </section>
 }
@@ -37,7 +36,7 @@ function EnquiryDialog({ e, onClose }: { e: Enquiry; onClose: () => void }) {
   return <Dialog title={`Enquiry from ${e.name}`} onClose={onClose} side>
     <div className="grid gap-4">
       <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1.5">
-        <dt className="text-quiet">WhatsApp</dt><dd><a className="link" href={`tel:${e.phone}`}>{e.phone}</a></dd>
+        <dt className="text-quiet">WhatsApp</dt><dd><a className="link" href={`tel:${e.phone}`}>{tel(e.phone)}</a></dd>
         <dt className="text-quiet">Wants</dt><dd>{CATEGORIES[e.category] ?? e.category}{e.item_name && `: ${e.item_name}`}</dd>
         <dt className="text-quiet">Details</dt><dd>{e.summary}</dd>
         <dt className="text-quiet">Needed by</dt><dd>{e.due_at ? when(e.due_at) : 'No date given'}</dd>
@@ -45,7 +44,7 @@ function EnquiryDialog({ e, onClose }: { e: Enquiry; onClose: () => void }) {
       {e.notes && <p className="rounded-lg bg-bench p-3 whitespace-pre-line">{e.notes}</p>}
       {e.attachment && <a className="link inline-flex items-center gap-1.5" href={e.attachment} target="_blank" rel="noreferrer"><Paperclip size={16} />Open their photo or file</a>}
       {made ? <div className="grid gap-3 rounded-lg bg-bench p-4"><p className="text-sm text-quiet">Draft estimate {made.number}</p>
-          <p className="text-3xl font-semibold tabular-nums">{inr(made.total)}</p><p className="text-sm text-quiet">{made.lines[0]?.detail}</p>
+          <p className="text-4xl font-bold tabular-nums">{inr(made.total)}</p><p className="text-sm text-quiet">{made.lines[0]?.detail}</p>
           <div className="flex gap-2"><a className="btn flex-1" href={made.pdf} target="_blank" rel="noreferrer">Open PDF</a>
             <button className="btn btn-main flex-1" disabled={busy} onClick={send}>Send on WhatsApp</button></div></div>
       : <div className="grid gap-3 border-t border-rule pt-4"><h3 className="font-semibold">Check, then make the estimate</h3>

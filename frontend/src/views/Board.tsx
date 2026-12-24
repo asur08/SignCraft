@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, rectIntersection, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
-import { Clock, Link2, PackageCheck, Plus } from 'lucide-react'
+import { BadgeCheck, Clock, Hourglass, Link2, PackageCheck, Plus, RotateCcw } from 'lucide-react'
 import { api, inr, MACHINES, STAGES, when, type Job } from '../lib/api'
 import { State, useToast } from '../components/ui'
 import JobDrawer from '../components/JobDrawer'
@@ -11,7 +11,9 @@ import DeliverDialog from '../components/DeliverDialog'
 import { EnquiryStrip, ShareOrderForm } from '../components/Enquiries'
 
 const FOUR_HOURS = 4 * 3600_000
-const FILTERS = { '': 'All', due: 'Due today', unpaid: 'Unpaid balance' }
+const FILTERS = { '': 'All', due: 'Due today', unpaid: 'Unpaid' }
+
+const SHORT: Record<string, string> = { new: 'New', designing: 'Design', proof_sent: 'Proof', approved_production: 'Machine', ready_pickup: 'Ready' }
 
 // The delivered zone floats over the columns, so it wins when the pointer is on both.
 const collide: CollisionDetection = args => {
@@ -49,17 +51,20 @@ export default function Board() {
 
   return <div className="page flex min-h-full max-w-none flex-col md:px-6">
     <header className="mb-5 flex flex-wrap items-center gap-2">
-      <h1 className="mr-auto">Shop floor</h1>
-      <div role="group" aria-label="Show" className="segmented">{Object.entries(FILTERS).map(([k, v]) => <button key={k} aria-pressed={only === k} onClick={() => set('only', k)}>{v}</button>)}</div>
-      <select className="field w-auto" aria-label="Machine" value={machine} onChange={e => set('machine', e.target.value)}>
+      <h1 className="mr-auto">Shop floor board</h1>
+      <div role="group" aria-label="Show" className="segmented max-md:order-1">{Object.entries(FILTERS).map(([k, v]) => <button key={k} aria-pressed={only === k} onClick={() => set('only', k)}>{v}</button>)}</div>
+      <select className="field w-auto max-md:order-1 max-md:flex-1" aria-label="Machine" value={machine} onChange={e => set('machine', e.target.value)}>
         <option value="">All machines</option>{Object.entries(MACHINES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-      <button className="btn" onClick={() => setSharing(true)}><Link2 size={18} />Order form link</button>
+      <button className="btn max-md:px-3" onClick={() => setSharing(true)}><Link2 size={18} /><span className="max-md:sr-only">Order form link</span></button>
       <button className="btn btn-main" onClick={() => setAdding(true)}><Plus size={18} />New job</button>
     </header>
     <EnquiryStrip />
     <State q={q}>
       <DndContext sensors={sensors} collisionDetection={collide} onDragStart={e => setDragging(e.active.data.current?.job)} onDragCancel={() => setDragging(null)} onDragEnd={drop}>
-        <div className="-mx-2 grid flex-1 snap-x auto-cols-[minmax(13.5rem,1fr)] grid-flow-col gap-1 overflow-x-auto max-md:auto-cols-[80vw]">
+        <nav aria-label="Jump to a stage" className="sticky top-0 z-10 -mx-4 mb-1 grid grid-cols-5 gap-1 bg-bench px-4 py-2 md:hidden">{STAGES.map(s => <button key={s.id} data-stage={s.id} aria-label={`${s.label}, ${jobs.filter(j => j.status === s.id).length} jobs`}
+          className="plate grid min-h-12 content-center rounded-md text-center text-xs leading-tight font-semibold" onClick={() => document.getElementById(`stage-${s.id}`)?.scrollIntoView({ block: 'nearest', inline: 'start' })}>
+          <span className="text-lg leading-none font-bold tabular-nums">{jobs.filter(j => j.status === s.id).length}</span>{SHORT[s.id]}</button>)}</nav>
+        <div className="grid flex-1 snap-x auto-cols-[minmax(11rem,1fr)] grid-flow-col gap-3 overflow-x-auto max-md:-mx-4 max-md:auto-cols-[86vw] max-md:scroll-px-4 max-md:px-4">
           {STAGES.map(s => <Column key={s.id} stage={s} jobs={jobs.filter(j => j.status === s.id)} onOpen={id => set('job', id)} />)}
         </div>
         <DeliveredZone active={!!dragging} />
@@ -75,18 +80,18 @@ export default function Board() {
 
 function Column({ stage, jobs, onOpen }: { stage: typeof STAGES[number]; jobs: Job[]; onOpen: (id: string) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id })
-  return <section ref={setNodeRef} data-stage={stage.id} aria-label={stage.label} className={`flex min-h-[60dvh] snap-start flex-col rounded-lg px-2 pt-1 pb-4 transition-colors ${isOver ? 'bg-accent-tint' : ''}`}>
-    <header className="flex items-center gap-2 px-1 py-2"><i aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: stage.color }} />
-      <h2 className="min-w-0 truncate text-[15px]" title={stage.label}>{stage.label}</h2><span className="ml-auto text-quiet tabular-nums">{jobs.length}</span></header>
-    {jobs.length ? <ul className="flex flex-col gap-2.5">{jobs.map(j => <li key={j.id}><Draggable job={j} onOpen={onOpen} /></li>)}</ul>
-      : <p className="rounded-lg border border-dashed border-rule p-4 text-center text-sm text-quiet">No jobs here</p>}
+  return <section ref={setNodeRef} id={`stage-${stage.id}`} data-stage={stage.id} aria-label={stage.label} className={`flex min-h-[60dvh] snap-start flex-col rounded-lg pb-4 transition-colors ${isOver ? 'bg-fill-strong' : ''}`}>
+    <header className="plate mb-2 flex min-h-11 items-center gap-2 rounded-md px-3">
+      <h2 className="min-w-0 truncate text-base md:max-[85rem]:text-sm" title={stage.label}>{stage.label}</h2><span className="ml-auto text-xl font-bold tabular-nums">{jobs.length}</span></header>
+    {jobs.length ? <ul className="flex flex-col gap-2">{jobs.map(j => <li key={j.id}><Draggable job={j} onOpen={onOpen} /></li>)}</ul>
+      : <p className="rounded-lg border border-dashed border-edge p-4 text-center text-sm text-quiet">No jobs here</p>}
   </section>
 }
 
 /** Always mounted so dnd-kit can measure it; only shown while a card is held. */
 function DeliveredZone({ active }: { active: boolean }) {
   const { setNodeRef, isOver } = useDroppable({ id: 'delivered', disabled: !active })
-  return <div ref={setNodeRef} aria-hidden={!active} className={`glass pointer-events-none fixed bottom-[calc(var(--tabs)+1.25rem)] left-1/2 z-10 flex w-[min(90vw,34rem)] -translate-x-1/2 items-center justify-center gap-2 rounded-xl border-2 border-dashed p-5 font-semibold shadow-lift transition-opacity ${active ? 'opacity-100' : 'opacity-0'} ${isOver ? 'border-go text-go' : 'border-edge'}`}>
+  return <div ref={setNodeRef} aria-hidden={!active} className={`pointer-events-none bg-surface fixed bottom-[calc(var(--tabs)+1.25rem)] left-1/2 z-10 flex w-[min(90vw,34rem)] -translate-x-1/2 items-center justify-center gap-2 rounded-xl border-2 border-dashed p-5 font-semibold shadow-lift transition-opacity ${active ? 'opacity-100' : 'opacity-0'} ${isOver ? 'border-go text-go' : 'border-edge'}`}>
     <PackageCheck size={20} />Drop here when delivered</div>
 }
 
@@ -104,26 +109,32 @@ export function Deadline({ iso, done }: { iso: string | null; done?: boolean }) 
   const left = +new Date(iso) - now, abs = Math.abs(left), h = Math.floor(abs / 3600_000), m = Math.floor(abs % 3600_000 / 60000)
   const span = h >= 48 ? `${Math.floor(h / 24)} days` : h ? `${h}h ${m}m` : `${m}m`
   const urgent = left < FOUR_HOURS && !done
-  return <span title={when(iso)} className={`pill ${urgent ? 'late bg-stop-fill text-white' : 'bg-fill'}`}><Clock size={13} />{left < 0 ? `${span} late` : `${span} left`}</span>
+  return <span title={when(iso)} className={`pill ${urgent ? 'late bg-stop-fill text-white' : 'bg-fill'}`}><Clock size={14} />{left < 0 ? `${span} late` : `${span} left`}</span>
 }
 
 export function Approval({ job }: { job: Job }) {
   const a = job.artwork
   if (!a) return null
-  if (a.status === 'approved') return <span className="pill bg-go-tint text-go">✅ Approved v{a.version}</span>
-  if (a.status === 'changes_requested') return <span className="pill bg-stop-tint text-stop">🔄 Revision requested</span>
-  return <span className="pill bg-wait-tint text-wait">⏳ Proof pending v{a.version}</span>
+  if (a.status === 'approved') return <span className="pill bg-go-tint text-go"><BadgeCheck size={14} />Approved v{a.version}</span>
+  if (a.status === 'changes_requested') return <span className="pill bg-stop-tint text-stop"><RotateCcw size={14} />Revision requested</span>
+  return <span className="pill bg-wait-tint text-wait"><Hourglass size={14} />Proof pending v{a.version}</span>
 }
 
 export function Money({ job }: { job: Job }) {
-  return Number(job.balance) > 0 ? <span className="pill bg-stop-fill font-semibold text-white">BALANCE DUE: {inr(job.balance)}</span> : <span className="pill bg-go-fill font-semibold text-white">PAID IN FULL</span>
+  return Number(job.balance) > 0 ? <span className="pill bg-stop-fill text-white">Balance due {inr(job.balance)}</span> : <span className="pill bg-go-fill text-white">Paid in full</span>
 }
 
+/** One job ticket. The money strip turns solid red only at pickup, when an unpaid balance has to stop the handover. */
 function Card({ job, lifted, onOpen }: { job: Job; lifted?: boolean; onOpen?: () => void }) {
-  return <article className={`relative rounded-lg bg-surface p-3 transition-[box-shadow,transform] duration-150 ${lifted ? 'rotate-1 cursor-grabbing shadow-lift' : 'shadow-card hover:shadow-hover'}`}>
-    <button className="block w-full text-left leading-snug font-semibold text-pretty after:absolute after:inset-0 after:rounded-lg" title={job.due_at ? `Due ${when(job.due_at)}` : undefined} onClick={onOpen}>{job.title}</button>
-    <p className="mt-0.5 text-sm text-quiet">{job.customer.company_name || job.customer.name}{job.quantity > 1 && `, ${job.quantity} pcs`}</p>
-    <div className="my-2.5 flex flex-wrap gap-1.5"><Deadline iso={job.due_at} done={job.status === 'ready_pickup'} /><Approval job={job} /><Money job={job} /></div>
-    <p className="flex justify-between gap-2 text-[13px] text-quiet tabular-nums"><span>{job.number}</span>{job.machine && <span>{MACHINES[job.machine]}</span>}</p>
+  const owes = Number(job.balance) > 0, ready = job.status === 'ready_pickup'
+  return <article className={`relative overflow-hidden rounded-lg border bg-surface transition-colors ${lifted ? 'cursor-grabbing border-edge shadow-lift' : 'border-rule hover:border-edge'}`}>
+    <div className="p-3">
+      <p className="flex justify-between gap-2 text-sm text-quiet tabular-nums"><span>{job.number}</span>{job.machine && <span>{MACHINES[job.machine]}</span>}</p>
+      <button className="mt-0.5 block w-full text-left text-lg leading-snug font-bold text-pretty after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:outline-3 focus-visible:after:-outline-offset-3 focus-visible:after:outline-accent" title={job.due_at ? `Due ${when(job.due_at)}` : undefined} onClick={onOpen}>{job.title}</button>
+      <p className="text-quiet">{job.customer.company_name || job.customer.name}{job.quantity > 1 && `, ${job.quantity} pcs`}</p>
+      <div className="mt-2.5 flex flex-wrap gap-1.5"><Deadline iso={job.due_at} done={ready} /><Approval job={job} /></div>
+    </div>
+    <p className={`flex items-center justify-between gap-2 px-3 py-1.5 font-semibold tabular-nums ${!owes ? 'bg-go-tint text-go' : ready ? 'bg-stop-fill text-white' : 'bg-stop-tint text-stop'}`}>
+      {owes ? <><span>Balance due</span><span className="text-lg leading-tight font-bold">{inr(job.balance)}</span></> : <><span>Paid in full</span><BadgeCheck size={18} /></>}</p>
   </article>
 }

@@ -17,7 +17,7 @@ export function Toasts({ children }: { children: ReactNode }) {
   }, [])
   return <ToastCtx.Provider value={push}>{children}
     <div ref={box} popover="manual" role="status" className="fixed inset-auto bottom-[calc(var(--tabs)+1rem)] left-1/2 w-[min(92vw,30rem)] -translate-x-1/2 space-y-2 bg-transparent">
-      {list.map(t => <p key={t.id} className={`rounded-lg px-4 py-3 font-medium text-white shadow-lift ${t.bad ? 'bg-stop-fill' : 'bg-[#3a3a3c]'}`}>{t.msg}</p>)}
+      {list.map(t => <p key={t.id} className={`rounded-lg px-4 py-3 font-medium text-white shadow-lift ${t.bad ? 'bg-stop-fill' : 'bg-notice'}`}>{t.msg}</p>)}
     </div>
   </ToastCtx.Provider>
 }
@@ -44,14 +44,14 @@ export function Dialog({ title, onClose, children, side }: { title: string; onCl
   return <dialog ref={ref} onClose={onClose} onMouseDown={e => e.target === ref.current && ref.current?.close()} aria-label={title} className={`sheet ${side ? 'sheet-side' : ''}`}>
     <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-rule py-2 pr-3 pl-5">
       <h2>{title}</h2>
-      <button className="btn btn-icon" aria-label="Close" onClick={() => ref.current?.close()}><span className="grid size-8 place-items-center rounded-full bg-fill"><X size={17} /></span></button>
+      <button className="btn btn-icon" aria-label="Close" onClick={() => ref.current?.close()}><X size={20} /></button>
     </header>
     <div className="p-5">{children}</div>
   </dialog>
 }
 
 export function Field({ label, hint, children, className = '' }: { label: string; hint?: string; children: ReactNode; className?: string }) {
-  return <label className={`block ${className}`}><span className="mb-1.5 block text-sm font-medium">{label}</span>{children}
+  return <label className={`block ${className}`}><span className="mb-1 block font-medium">{label}</span>{children}
     {hint && <span className="hint mt-1.5 block text-sm text-quiet">{hint}</span>}</label>
 }
 
@@ -76,6 +76,7 @@ export function State({ q, children }: { q: { isLoading: boolean; error: unknown
 }
 /** Customer-page header. The shop's own colour is a band, never behind text, so pale colours stay readable. */
 export function Brand({ tenant, title, detail }: { tenant: { name: string; color: string }; title: string; detail: string }) {
-  return <header><div className="h-2" style={{ background: tenant.color }} /><div className="px-4 pt-4 pb-4 sm:px-6"><p className="text-sm font-medium text-quiet">{tenant.name}</p><h1 className="mt-0.5 text-2xl">{title}</h1><p className="text-quiet">{detail}</p></div></header>
+  return <header><div className="h-3" style={{ background: tenant.color }} /><p className="border-b border-rule px-4 py-3 text-lg leading-tight font-bold sm:px-6">{tenant.name}</p>
+    <div className="px-4 py-4 sm:px-6"><h1>{title}</h1><p className="mt-1 text-quiet">{detail}</p></div></header>
 }
 export const formObject = (f: HTMLFormElement) => Object.fromEntries(new FormData(f)) as Record<string, string>

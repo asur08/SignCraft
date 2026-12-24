@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CircleCheck, PencilLine, ZoomIn, ZoomOut } from 'lucide-react'
 import { api, when } from '../lib/api'
 import { Brand, Field, State, useAction } from '../components/ui'
 
@@ -12,7 +12,7 @@ export default function Proof() {
   const { run, busy } = useAction(), p = q.data
   const approve = () => run(() => api(`${path}/approve`, { json: { acknowledged: ack } }), 'Approved')
   const change = (e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); const form = new FormData(e.currentTarget); run(() => api(`${path}/changes`, { form }), 'Changes sent') }
-  return <main className="mx-auto min-h-dvh max-w-3xl bg-surface sm:shadow-card"><State q={q}>{p && <>
+  return <main className="mx-auto min-h-dvh max-w-3xl bg-surface sm:border-x sm:border-rule"><State q={q}>{p && <>
     <Brand tenant={p.tenant} title={p.job.title} detail={`${p.job.number}, version ${p.version}. ${p.job.quantity} ${p.job.quantity === 1 ? 'piece' : 'pieces'}`} />
     <section aria-label="Artwork" className="border-b border-rule">
       <div className={`grid h-[46dvh] bg-bench ${zoom ? 'overflow-auto' : 'place-items-center overflow-hidden'}`}>
@@ -33,11 +33,11 @@ export default function Proof() {
             <Field label="Add a photo or voice note (optional)"><input name="attachment" type="file" className="field" accept=".png,.jpg,.jpeg,.pdf,.webm,.ogg,.m4a,.mp3" /></Field>
             <div className="flex gap-2"><button type="button" className="btn" onClick={() => setEditing(false)}>Back</button><button className="btn btn-main flex-1" disabled={busy}>Send changes</button></div></form>
         : <>
-            <div className="glass sticky bottom-0 z-10 -mx-4 grid gap-3 border-y border-rule p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+            <div className="sticky bg-surface bottom-0 z-10 -mx-4 grid gap-3 border-y border-rule p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
             <label className="flex gap-3 font-medium"><input type="checkbox" className="mt-0.5 size-6 shrink-0" checked={ack} onChange={e => setAck(e.target.checked)} />
               I have verified all spellings, dates, dimensions, and layout details.</label>
-            <button className="btn btn-go min-h-14 w-full text-lg" disabled={!ack || busy} onClick={approve}>✅ APPROVE FOR PRINT / CUT</button></div>
-            <button className="btn min-h-14" onClick={() => setEditing(true)}>✏️ REQUEST CHANGES</button>
+            <button className="btn btn-go min-h-14 w-full text-lg" disabled={!ack || busy} onClick={approve}><CircleCheck size={22} />Approve for print / cut</button></div>
+            <button className="btn min-h-14" onClick={() => setEditing(true)}><PencilLine size={18} />Request changes</button>
             <p className="text-sm text-quiet">When you approve, we save the time, your IP address and device with this version.</p></>}
       {p.tenant.phone && <p>Questions? Call <a className="link" href={`tel:${p.tenant.phone}`}>{p.tenant.phone}</a></p>}
     </div></>}</State></main>

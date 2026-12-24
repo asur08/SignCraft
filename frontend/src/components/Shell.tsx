@@ -27,18 +27,17 @@ export default function Shell() {
 
   return <div className="flex min-h-dvh flex-col md:flex-row">
     <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-raised focus:p-3 focus:shadow-lift">Skip to content</a>
-    <aside className="flex shrink-0 flex-col md:sticky md:top-0 md:h-dvh md:w-[16.5rem] md:border-r md:border-rule">
-      <div className="flex items-center gap-3 px-4 pt-3 md:px-5 md:pt-7 md:pb-5">
-        <Mark /><div className="min-w-0 flex-1 leading-tight"><p className="text-base font-semibold tracking-tight">SignCraft</p><p className="truncate text-sm text-quiet" title={tenant.name}>{tenant.name}</p></div>
+    <aside className="flex shrink-0 flex-col md:sticky md:top-0 md:h-dvh bg-surface max-md:border-b max-md:border-rule md:w-70 md:border-r md:border-rule">
+      <div className="flex items-center gap-3 px-4 py-2 md:items-start md:px-4 md:pt-5 md:pb-4">
+        <Mark /><div className="min-w-0 flex-1 leading-tight"><p className="line-clamp-2 font-bold text-balance" title={tenant.name}>{tenant.name}</p><p className="text-sm text-quiet max-md:hidden">SignCraft</p></div>
         <span className="md:hidden"><Alerts /></span><span className="md:hidden"><PasswordButton /></span>
         <button className="btn btn-icon md:hidden" onClick={logout} aria-label="Log out"><LogOut size={19} /></button>
       </div>
-      {/* Fixed on phones, so the aside above must not use backdrop-filter. */}
-      <nav aria-label="Main" className="tabs fixed inset-x-0 bottom-0 z-20 flex h-(--tabs) border-t border-rule pb-[env(safe-area-inset-bottom)] md:static md:h-auto md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:border-0 md:px-3 md:pb-0">
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-20 flex h-(--tabs) border-t border-rule bg-surface pb-[env(safe-area-inset-bottom)] md:static md:h-auto md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:border-0 md:px-3 md:pb-0">
         {links.map(({ to, label, short, icon: Icon }) =>
           <NavLink key={to} to={to} end={to === '/'} aria-label={label}
-            className={({ isActive }) => `flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium md:min-h-11 md:flex-none md:flex-row md:justify-start md:gap-3 md:px-3 md:text-sm ${isActive ? 'text-accent md:bg-fill md:font-semibold md:text-ink' : 'text-quiet md:text-ink md:hover:bg-fill'}`}>
-            <Icon size={20} strokeWidth={1.8} className="shrink-0 md:text-accent" /><span className="hidden truncate md:inline">{label}</span><span className="md:hidden">{short}</span>
+            className={({ isActive }) => `flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-xs md:min-h-11 md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded-md md:px-3 md:text-base ${isActive ? 'font-bold text-ink shadow-[inset_0_3px_0_var(--color-ink)] md:bg-ink md:text-surface md:shadow-none' : 'font-medium text-quiet md:hover:bg-fill md:hover:text-ink'}`}>
+            <Icon size={20} strokeWidth={1.8} className="shrink-0" /><span className="hidden truncate md:inline">{label}</span><span className="md:hidden">{short}</span>
           </NavLink>)}
       </nav>
       <div className="mx-3 hidden items-center border-t border-rule py-3 pl-3 md:flex">
@@ -57,12 +56,12 @@ function TrialNote({ me }: { me: Me }) {
   const left = Math.ceil((+new Date(ends) - Date.now()) / 86400000)
   if (!over && left > 7) return null
   const next = owner ? <> <NavLink className="link" to="/settings#plan">Choose a plan</NavLink> to keep working.</> : ' Ask the shop owner to choose a plan.'
-  return <p role="status" className={`m-4 rounded-lg bg-fill px-4 py-3 ${over ? 'font-medium' : ''}`}>
+  return <p role="status" className={`border-b border-rule bg-wait-tint px-4 py-3 text-wait md:px-8 ${over ? 'font-semibold' : ''}`}>
     {over ? `Your free trial ended on ${day(ends)}. You can still see everything, but nothing new can be saved.` : `Your free trial ends on ${day(ends)}.`}{next}</p>
 }
 
 export function Mark({ size = 32 }: { size?: number }) {
-  return <svg viewBox="0 0 4 4" width={size} height={size} className="shrink-0 overflow-hidden rounded-[24%]" aria-hidden="true"><path fill="#0091c8" d="M0 0h2v2H0z" /><path fill="#d6246e" d="M2 0h2v2H2z" /><path fill="#f2b705" d="M0 2h2v2H0z" /><path className="fill-ink" d="M2 2h2v2H2z" /></svg>
+  return <svg viewBox="0 0 4 4" width={size} height={size} className="shrink-0 overflow-hidden rounded-sm" aria-hidden="true"><path fill="#0091c8" d="M0 0h2v2H0z" /><path fill="#d6246e" d="M2 0h2v2H2z" /><path fill="#f2b705" d="M0 2h2v2H0z" /><path className="fill-ink" d="M2 2h2v2H2z" /></svg>
 }
 
 type Note = { id: string; kind: string; title: string; body: string; read: boolean; at: string }
@@ -72,7 +71,7 @@ function Alerts() {
   const unread = q.data?.filter(n => !n.read).length ?? 0
   return <>
     <button className="btn btn-icon" aria-label={`Alerts, ${unread} unread`} onClick={() => setOpen(true)}><Bell size={18} />
-      {unread > 0 && <span className="absolute top-0.5 right-0 rounded-full bg-stop-fill px-1.5 text-xs font-semibold text-white">{unread}</span>}</button>
+      {unread > 0 && <span className="absolute top-0.5 right-0 rounded-full bg-stop-fill px-1.5 text-xs font-bold text-white">{unread}</span>}</button>
     {open && <Dialog title="Alerts" onClose={() => setOpen(false)}>
       {unread > 0 && <button className="btn mb-4" onClick={() => run(() => api('/notifications/read', { json: {} }))}>Mark all as read</button>}
       {!q.data?.length && <Empty icon={Bell}>No alerts yet. New orders, payments and change requests show up here.</Empty>}

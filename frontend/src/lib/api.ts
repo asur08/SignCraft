@@ -24,6 +24,9 @@ export const inr = (v: string | number) =>
 export const when = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'No date'
 
+/** +919847011005 reads as +91 98470 11005; other countries' numbers are left alone. */
+export const tel = (p: string) => p.replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2')
+
 export const CATEGORIES: Record<string, string> = {
   flex_signage: 'Flex and signage', trophies_mementos: 'Trophies and mementos', uv_gifts: 'UV gifts',
   laser_cutting: 'Laser cutting', print_stationery: 'Print and stationery',
