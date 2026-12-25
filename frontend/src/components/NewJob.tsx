@@ -36,11 +36,11 @@ export default function NewJob({ onClose }: { onClose: () => void }) {
     if (job) onClose()
   }
   return <Dialog title="New job" onClose={onClose}>
-    <div className="mb-6 rounded-lg bg-bench p-4">
+    <div className="mb-6 rounded-lg bg-accent-tint p-4">
       <Field label="Paste a WhatsApp message, or say the order"><textarea className="field" rows={4} value={paste} onChange={e => setPaste(e.target.value)}
         placeholder="Rotary Club Cochin, 25 wooden mementos 8 inch, total 8500, advance 3000 gpay, delivery Saturday 4pm" /></Field>
-      <div className="mt-3 flex gap-2"><button className="btn" disabled={!paste.trim() || busy} onClick={fill}><Wand2 size={17} />Fill the form</button>
-        <button className="btn" aria-pressed={listening} onClick={dictate}><Mic size={17} className={listening ? 'text-stop' : ''} />{listening ? 'Stop' : 'Dictate'}</button></div>
+      <div className="mt-3 flex gap-2"><button className="btn" disabled={!paste.trim() || busy} onClick={fill}><Wand2 size={18} />Fill the form</button>
+        <button className="btn" aria-pressed={listening} onClick={dictate}><Mic size={18} className={listening ? 'text-stop' : ''} />{listening ? 'Stop' : 'Dictate'}</button></div>
     </div>
     <form onSubmit={save} className="grid gap-7">
       <Group title="Customer">
@@ -59,9 +59,9 @@ export default function NewJob({ onClose }: { onClose: () => void }) {
           <Field label="HSN or SAC code" hint="Optional. Printed on the tax invoice."><input className="field" name="hsn_code" inputMode="numeric" pattern="\d{4}(\d{2}){0,2}" title="4, 6 or 8 digits" /></Field></>}
         <Field label="Advance paid"><input className="field" type="number" min={0} step="0.01" {...on('advance_paid')} /></Field>
         <Field label="Paid by"><Select required={Number(v.advance_paid) > 0} empty="Choose one" options={MODES} {...on('payment_mode')} /></Field></Group>
-      <button className="btn btn-main min-h-12" disabled={busy}>Create job card</button>
+      <div className="sheet-foot"><button className="btn btn-main min-h-12 w-full" disabled={busy}>Create job card</button></div>
     </form>
   </Dialog>
 }
 const Group = ({ title, children }: { title: string; children: React.ReactNode }) =>
-  <fieldset className="grid gap-4 sm:grid-cols-2"><legend className="mb-3 text-[17px] font-semibold tracking-tight">{title}</legend>{children}</fieldset>
+  <fieldset className="grid gap-4 sm:grid-cols-2"><legend className="mb-3 text-lg font-bold">{title}</legend>{children}</fieldset>

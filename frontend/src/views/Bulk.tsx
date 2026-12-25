@@ -9,7 +9,7 @@ const form = (o: Record<string, string | Blob | undefined>) => { const f = new F
 
 export default function Bulk() {
   return <div className="page"><h1 className="mb-5">Bulk print and vector tools</h1>
-    <div className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]"><Merge /><Vector /></div></div>
+    <div className="grid items-start gap-4 xl:grid-cols-[2fr_1fr]"><Merge /><Vector /></div></div>
 }
 
 function Merge() {
@@ -45,10 +45,10 @@ function Merge() {
         <Field label="Attach to job"><select className="field" value={o.job_id} onChange={e => setO({ ...o, job_id: e.target.value })}><option value="">No job</option>{jobs.data?.map(j => <option key={j.id} value={j.id}>{j.number} {j.title}</option>)}</select></Field>
         {o.nest && <>{num('sheet_w', 'Sheet width (mm)')}{num('sheet_h', 'Sheet height (mm)')}{num('gap', 'Gap (mm)')}</>}</div>
       </Step>
-    <div className="glass sticky bottom-(--tabs) z-10 -mx-4 -mb-4 flex items-center gap-4 rounded-b-lg border-t border-rule p-4 md:-mx-5 md:-mb-5 md:px-5"><p className="mr-auto text-sm text-quiet">{!tpl ? 'Choose a template first.' : !rows.length ? 'Now add the names.' : `${rows.length} ${rows.length === 1 ? 'name' : 'names'} ready.`}</p>
+    <div className="sticky bottom-(--tabs) bg-surface z-10 -mx-4 -mb-4 flex items-center gap-4 rounded-b-lg border-t border-rule p-4 md:-mx-5 md:-mb-5 md:px-5"><p className="mr-auto text-sm text-quiet">{!tpl ? 'Choose a template first.' : !rows.length ? 'Now add the names.' : `${rows.length} ${rows.length === 1 ? 'name' : 'names'} ready.`}</p>
       <button className="btn btn-main" disabled={!tpl || !rows.length || busy} onClick={go}>{busy ? 'Working' : `Make ${rows.length || ''} ${rows.length === 1 ? 'piece' : 'pieces'}`}</button></div>
     {out && <div role="status" className="grid gap-5 rounded-lg bg-bench p-4 md:grid-cols-2"><img src={out.preview} alt="Watermarked proof" className="w-full rounded-md bg-white" />
-      <div><p className="text-xl font-semibold tracking-tight">{out.rows} pieces on {out.sheets} {out.sheets === 1 ? 'page' : 'pages'}</p>{out.per_sheet > 1 && <p>{out.per_sheet} fit on a sheet. {out.utilization}% of the sheet area is used.</p>}
+      <div><p className="text-xl font-bold">{out.rows} pieces on {out.sheets} {out.sheets === 1 ? 'page' : 'pages'}</p>{out.per_sheet > 1 && <p>{out.per_sheet} fit on a sheet. {out.utilization}% of the sheet area is used.</p>}
         <div className="my-3 flex flex-wrap gap-2">{([['pdf', 'Print PDF'], ['svg', 'Layered SVG'], ['zip', 'Separate files'], ['proof', 'Client proof']] as const).map(([k, l]) => <a key={k} className="btn" href={out[k]} download><Download size={16} />{l}</a>)}</div>
         {out.artwork && <a className="link" href={out.artwork.proof_link} target="_blank" rel="noreferrer">Open client approval page</a>}
         {out.warnings.length > 0 && <><p className="mt-3 font-semibold text-wait">Check these</p><ul className="list-disc pl-5">{out.warnings.map((w: string) => <li key={w}>{w}</li>)}</ul></>}</div></div>}
@@ -56,7 +56,7 @@ function Merge() {
 }
 
 const Step = ({ n, title, children }: { n: number; title: string; children: React.ReactNode }) =>
-  <section aria-labelledby={`step-${n}`}><h2 id={`step-${n}`} className="mb-4 flex items-center gap-3"><span className="grid size-7 place-items-center rounded-full bg-accent-tint text-sm font-semibold text-accent">{n}</span>{title}</h2>{children}</section>
+  <section aria-labelledby={`step-${n}`}><h2 id={`step-${n}`} className="mb-4 flex items-center gap-3"><span className="grid size-8 place-items-center rounded-md bg-ink text-lg leading-none font-bold text-surface">{n}</span>{title}</h2>{children}</section>
 
 const Check = ({ label, v, on }: { label: string; v: boolean; on: (v: boolean) => void }) =>
   <label className="flex min-h-11 items-center justify-between gap-3 self-end rounded-md bg-fill px-3 py-2 leading-tight">{label}<input type="checkbox" className="switch" checked={v} onChange={e => on(e.target.checked)} /></label>
@@ -67,8 +67,8 @@ function Vector() {
   const pick = (f?: File) => { if (src) URL.revokeObjectURL(src); setFile(f); setSrc(f ? URL.createObjectURL(f) : ''); setOut(undefined) }
   return <section className="panel grid min-w-0 gap-4"><h2>Clean up a blurry logo</h2>
     <Field label="PNG, JPEG or WebP"><input className="field" type="file" accept=".png,.jpg,.jpeg,.webp" onChange={e => pick(e.target.files?.[0])} /></Field>
-    <Field label={`Threshold: ${level || 'automatic'}`}><input type="range" className="h-11 w-full" min={5} max={250} value={level || 100} onChange={e => setLevel(e.target.value)} /></Field>
-    <Check label="Invert" v={invert} on={setInvert} />
+    <Field label={`Darkness: ${level || 'automatic'}`}><input type="range" className="h-11 w-full" min={5} max={250} value={level || 100} onChange={e => setLevel(e.target.value)} /></Field>
+    <Check label="Swap black and white" v={invert} on={setInvert} />
     <button className="btn btn-main" disabled={!file || busy} onClick={async () => { const r = await run(() => api('/bulk/vectorize', { form: form({ file, threshold: level, invert: invert ? '1' : '0' }) }), 'Vector ready'); if (r) setOut(r) }}>Trace logo</button>
     {src && <div className="grid grid-cols-2 gap-2"><figure><img src={src} alt="Original" className="w-full rounded-md bg-white" /><figcaption className="mt-1 text-sm text-quiet">Original</figcaption></figure>
       {out && <figure><img src={out.preview} alt="Traced" className="w-full rounded-md bg-white" /><figcaption className="mt-1 text-sm text-quiet">Traced, {out.paths} shapes</figcaption></figure>}</div>}

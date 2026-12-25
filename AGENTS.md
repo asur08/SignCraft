@@ -27,6 +27,14 @@ Multi-tenant B2B SaaS for Indian print, signage, trophy, UV and laser studios.
 - The WhatsApp bot never prices laser work: staff enter the cutting minutes.
 - Webhooks verify signatures and are idempotent.
 
+## Design rules
+- The five job-stage plates (`data-stage` + `.plate` in `styles.css`) are the only loud colour. Everything else stays plain.
+- Solid red means act now: late, needs you, or unpaid at pickup. Other balances use the pale red strip.
+- One filled button (`btn-main` or `btn-go`) per area. Others are plain `btn`; long dialog forms end in `.sheet-foot`.
+- Colours, type sizes and corner sizes come from the tokens in `styles.css`. No emoji as icons, no blur, no gradients; shadows only on things that float.
+- Text contrast is at least 4.5:1 in light and dark. Buttons and fields are at least 44px tall. Check phone, desktop and dark.
+- One type family, Anek, covers English and Malayalam.
+
 ## Verify
 ```bash
 scripts/dev-db.sh                                  # local Postgres on port 54329

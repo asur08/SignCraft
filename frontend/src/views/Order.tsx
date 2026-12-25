@@ -13,7 +13,7 @@ const ML: Record<string, string> = {
   laser_cutting: 'ലേസർ കട്ടിംഗ്', print_stationery: 'പ്രിന്റിംഗ് & സ്റ്റേഷനറി',
 }
 const UNITS = { feet: 'feet', inches: 'inches', cm: 'cm', mm: 'mm' }
-const Two = ({ en, ml }: { en: string; ml: string }) => <>{en} <span lang="ml" className="font-normal text-quiet">/ {ml}</span></>
+const Two = ({ en, ml }: { en: string; ml: string }) => <>{en}<span lang="ml" className="block text-sm font-normal text-quiet">{ml}</span></>
 
 export default function Order() {
   const { slug } = useParams(), path = `/public/enquiry/${slug}`
@@ -31,14 +31,14 @@ export default function Order() {
   }
   const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 
-  return <main className="mx-auto min-h-dvh max-w-xl bg-surface sm:shadow-card"><State q={q}>{f && <>
+  return <main className="mx-auto min-h-dvh max-w-xl bg-surface sm:border-x sm:border-rule"><State q={q}>{f && <>
     <Brand tenant={f.tenant} title="Tell us what you need" detail={f.tenant.tagline || 'We will reply on WhatsApp with the price.'} />
     <div className="grid gap-4 p-4 sm:px-6">
       {sent ? <div role="status" className="rounded-lg bg-bench p-5"><h2 className="mb-1">Thank you! <span lang="ml">നന്ദി!</span></h2>
           <p>{f.tenant.name} will check your request and send the price on WhatsApp.</p>
           <p lang="ml" className="mt-1 text-quiet">വില ഞങ്ങൾ വാട്ട്സ്ആപ്പിൽ അറിയിക്കാം.</p></div>
       : !f.accepting ? <div role="status" className="rounded-lg bg-bench p-5"><p>This shop is not taking online orders right now. Please call or WhatsApp them.</p></div>
-      : <form onSubmit={submit} className="grid gap-4">
+      : <form onSubmit={submit} className="grid gap-5">
         <input name="website" className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
         <Labeled en="Your name" ml="പേര്"><input name="name" className="field" required maxLength={120} autoComplete="name" /></Labeled>
         <Labeled en="WhatsApp number" ml="വാട്ട്സ്ആപ്പ് നമ്പർ"><input name="phone" className="field" type="tel" required inputMode="tel" autoComplete="tel" placeholder="98470 12345" /></Labeled>
@@ -67,4 +67,4 @@ export default function Order() {
 }
 
 const Labeled = ({ en, ml, children }: { en: string; ml: string; children: React.ReactNode }) =>
-  <label className="block"><span className="mb-1.5 block text-sm font-medium"><Two en={en} ml={ml} /></span>{children}</label>
+  <label className="block"><span className="mb-1.5 block leading-snug font-semibold"><Two en={en} ml={ml} /></span>{children}</label>
