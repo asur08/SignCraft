@@ -9,17 +9,19 @@ from sqlalchemy.dialects.postgresql import insert
 
 from ..db import current_tenant_id, db
 from ..engines import pricing, proof
+from ..engines.limits import heavy
 from ..errors import AppError
 from ..models import (
     CATEGORIES, JOB_STATUSES, MACHINE_TAGS, ArtworkVersion, BackgroundTask, ChangeLog, Customer, Job, Notification, Payment, Quote,
     RateCardItem, Tenant,
     utcnow,
 )
+from .plan import require_open
 from . import documents, razorpay, storage, whatsapp
 from . import gst as tax
 from .nlp import normalize_phone
 from .security import base_url
-from .tasks import enqueue, handler
+from .tasks import enqueue, gave_up, handler
 
 REVIEW_DELAY = timedelta(hours=2)
 COUNTER_MODES = ("upi_qr", "cash", "card", "bank_transfer")
@@ -93,6 +95,7 @@ def machine_tag(value):
 
 def create_job(*, customer: Customer, title: str, category: str, total, gst=None, quantity=1, specs="", due_at=None,
                machine=None, quote_id=None, gst_percent=18, hsn="", request_key=None) -> Job:
+    require_open(whatsapp.current_tenant())
     if category not in CATEGORIES:
         raise AppError("Choose a category.")
     if not (title or "").strip():
@@ -238,7 +241,8 @@ def retire_links(job: Job) -> None:
 
 def _cancel(p: Payment) -> None:
     p.status = "cancelled"
-    enqueue("cancel_link", {"link_id": p.razorpay_payment_link_id})
+    if not p.link_url.endswith(p.razorpay_payment_link_id or ""):  # Razorpay knows about it
+        enqueue("cancel_link", {"link_id": p.razorpay_payment_link_id})
 
 
 @handler("cancel_link")
@@ -247,7 +251,10 @@ def _cancel_at_provider(payload: dict) -> None:
 
 
 def payment_link(job: Job, amount: Decimal, kind: str) -> Payment:
-    """Reuse a pending link for the same amount so a re-drag does not create duplicates."""
+    """Reuse a pending link for the same amount so a re-drag does not create duplicates.
+
+    The customer always gets our own page, which works at once. Razorpay is asked in the background, so staff never
+    wait for it, and if it is down the page still offers the shop's own UPI."""
     _not_cancelled(job)
     existing = db.scalar(select(Payment).where(
         Payment.job_id == job.id, Payment.status == "pending", Payment.amount == amount))
@@ -255,14 +262,34 @@ def payment_link(job: Job, amount: Decimal, kind: str) -> Payment:
         return existing
     for old in db.scalars(select(Payment).where(Payment.job_id == job.id, Payment.status == "pending")):
         _cancel(old)  # one live link per job, so nobody pays twice
-    customer = find(Customer, job.customer_id, "Customer")
-    link_id, url = razorpay.create_link(whatsapp.current_tenant(), job, customer, amount,
-                                        f"{job.job_number}-{secrets.token_hex(4)}")
+    link_id, url = razorpay.own_link()
     p = Payment(job_id=job.id, amount=amount, payment_type=kind, payment_mode="upi_link", status="pending",
                 razorpay_payment_link_id=link_id, link_url=url)
     db.add(p)
     db.flush()
+    if razorpay.uses_razorpay(whatsapp.current_tenant()):
+        enqueue("razorpay_link", {"payment_id": str(p.id)})
     return p
+
+
+@handler("razorpay_link")
+def _razorpay_link(payload: dict) -> None:
+    job_id = db.scalar(select(Payment.job_id).where(Payment.id == uuid.UUID(payload["payment_id"])))
+    if job_id is None:
+        return
+    job = find(Job, job_id, "Job", lock=True)  # job before payment, as counter payments do
+    p = find(Payment, payload["payment_id"], "Payment", lock=True)
+    if p.status != "pending":
+        return
+    customer = find(Customer, job.customer_id, "Customer")
+    p.razorpay_payment_link_id, p.provider_url = razorpay.create_link(
+        whatsapp.current_tenant(), job, customer, p.amount, f"{job.job_number}-{secrets.token_hex(4)}")
+
+
+@gave_up("razorpay_link")
+def _razorpay_down(payload: dict, error: str) -> None:
+    db.add(Notification(kind="payment_link_failed", title="Razorpay is not answering",
+                        body="The customer's payment page shows your own UPI instead. Check the keys in Agency settings."))
 
 
 def capture_link(link_id: str, payment_id: str, amount: Decimal) -> Job | None:
@@ -431,7 +458,7 @@ def add_artwork(job: Job, data: bytes, filename: str, *, proof_source: bytes | N
     if job.status in ("delivered", "cancelled"):
         raise AppError("This job is closed.", 409, "JOB_CLOSED")
     tenant = whatsapp.current_tenant()
-    pages, proof_pdf = proof.build_proof(proof_source or data, "proof.pdf" if proof_source else filename, tenant.name)
+    pages, proof_pdf = heavy(proof.build_proof, proof_source or data, "proof.pdf" if proof_source else filename, tenant.name)
     last = latest_artwork(job.id)
     art = ArtworkVersion(
         job_id=job.id, version_number=(last.version_number if last else 0) + 1,

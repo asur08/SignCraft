@@ -111,7 +111,9 @@ def changes(token):
 @limiter.limit("60/minute")
 def pay_page(link_id):
     with system_scope():
-        p = db.scalar(select(Payment).where(Payment.razorpay_payment_link_id == link_id))
+        # Our page keeps its address when Razorpay's own id replaces the token.
+        p = db.scalar(select(Payment).where(
+            (Payment.razorpay_payment_link_id == link_id) | Payment.link_url.endswith("/pay/" + link_id, autoescape=True)))
     if p is None:
         raise AppError("This payment link is not valid.", 404, "NOT_FOUND")
     with tenant_scope(p.tenant_id):
@@ -120,7 +122,7 @@ def pay_page(link_id):
         uri = razorpay.upi_uri(tenant, p.amount, job.job_number) if live else ""
         return ok({"tenant": {"name": tenant.name, "color": tenant.primary_color, "phone": tenant.phone},
                    "job": {"number": job.job_number, "title": job.title}, "amount": p.amount, "status": p.status,
-                   "payable": live, "upi_uri": uri, "upi_id": tenant.upi_id if live else "", "qr": razorpay.qr_svg(uri)})
+                   "payable": live, "online_url": p.provider_url if live else "", "upi_uri": uri, "upi_id": tenant.upi_id if live else "", "qr": razorpay.qr_svg(uri)})
 
 
 @bp.get("/public/files/<token>")

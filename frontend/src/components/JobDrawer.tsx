@@ -18,7 +18,7 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
   const [editing, setEditing] = useState(false), [cancelling, setCancelling] = useState(false)
   const counter = ['owner', 'counter_staff'].includes(me.user.role), open = !['delivered', 'cancelled'].includes(job.status)
   const post = (path: string, json: unknown, done?: string) => run(() => api(`/jobs/${job.id}${path}`, { json }), done)
-  const upload = (f?: File) => { if (!f) return; const form = new FormData(); form.append('file', f); run(() => api(`/jobs/${job.id}/artwork`, { form }), 'Proof made and sent on WhatsApp') }
+  const upload = (f?: File) => { if (!f) return; const form = new FormData(); form.append('file', f); run(() => api(`/jobs/${job.id}/artwork`, { form }), me.tenant.whatsapp_manual ? 'Proof made. Send it from the bar at the top.' : 'Proof made and sent on WhatsApp') }
   const copy = (t: string) => navigator.clipboard.writeText(t).then(() => toast('Link copied'), () => toast('Could not copy. Select the link and copy it.', true))
   const stage = Object.fromEntries([...STAGES.map(s => [s.id, s.label]), ...(open ? [] : [['delivered', 'Delivered'], ['cancelled', 'Cancelled']])])
 

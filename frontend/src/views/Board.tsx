@@ -5,6 +5,7 @@ import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, 
 import { BadgeCheck, Clock, Hourglass, Link2, PackageCheck, Plus, RotateCcw } from 'lucide-react'
 import { api, inr, MACHINES, STAGES, when, type Job } from '../lib/api'
 import { State, useToast } from '../components/ui'
+import { useMe } from '../components/Shell'
 import JobDrawer from '../components/JobDrawer'
 import NewJob from '../components/NewJob'
 import DeliverDialog from '../components/DeliverDialog'
@@ -26,7 +27,7 @@ export default function Board() {
   const [params, setParams] = useSearchParams()
   const owed = useQuery({ queryKey: ['jobs', 'owed'], queryFn: () => api<Job[]>('/jobs?owed=1'), enabled: params.get('only') === 'unpaid' })
   const [adding, setAdding] = useState(false), [sharing, setSharing] = useState(false), [dragging, setDragging] = useState<Job | null>(null), [delivering, setDelivering] = useState<Job | null>(null)
-  const toast = useToast(), qc = useQueryClient()
+  const toast = useToast(), qc = useQueryClient(), manual = useMe().tenant.whatsapp_manual
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }), useSensor(KeyboardSensor))
   const machine = params.get('machine') ?? '', only = params.get('only') ?? '', open = params.get('job')
@@ -45,7 +46,7 @@ export default function Board() {
     qc.setQueryData<Job[]>(['jobs'], l => l?.map(j => j.id === job.id ? { ...j, status: to } : j))
     try {
       await api(`/jobs/${job.id}/move`, { json: { status: to } })
-      if (to === 'ready_pickup') toast(Number(job.balance) > 0 ? `WhatsApp sent with a UPI link for ${inr(job.balance)}` : 'WhatsApp pickup message sent')
+      if (to === 'ready_pickup') toast(manual ? 'Send the pickup message from the bar at the top' : Number(job.balance) > 0 ? `WhatsApp sent with a UPI link for ${inr(job.balance)}` : 'WhatsApp pickup message sent')
     } catch (err) { qc.setQueryData(['jobs'], before); toast((err as Error).message, true) }
     qc.invalidateQueries()
   }

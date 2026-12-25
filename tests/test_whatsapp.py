@@ -1,11 +1,12 @@
 import hashlib
 import hmac
 import json
+from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.db import db, tenant_scope
-from app.models import BackgroundTask, WhatsAppMessage
+from app.db import db, system_scope, tenant_scope
+from app.models import BackgroundTask, Tenant, WhatsAppMessage
 from app.services import tasks, whatsapp
 
 
@@ -120,10 +121,17 @@ def test_platform_billing_webhook_locks_and_unlocks(anon, hub):
         return anon.client.post("/api/webhooks/razorpay-platform", data=body, headers={
             "X-Razorpay-Signature": sign("dev-only-not-secret", body)}).status_code
     assert event("subscription.halted", 100) == 200
-    assert hub.post("/jobs", {}, 402)["code"] == "SUBSCRIPTION"
+    # A bad category gets 400 while the shop is open and 402 once it is locked, and saves nothing either way.
+    new = {"customer_name": "A", "phone": "9895300001", "title": "t", "category": "nothing", "total_amount": 1}
+    hub.post("/jobs", new, 400)  # a failed charge gets seven days of grace
+    with system_scope():
+        shop = db.scalar(select(Tenant).where(Tenant.slug == "kochi-print-hub").execution_options(populate_existing=True))
+        shop.past_due_since -= timedelta(days=8)
+        db.commit()
+    assert hub.post("/jobs", new, 402)["code"] == "SUBSCRIPTION"
     hub.get("/jobs")
     event("subscription.charged", 200)
-    hub.post("/jobs", {}, 400)
+    hub.post("/jobs", new, 400)
     event("subscription.halted", 100)  # replay
     hub.post("/jobs", {}, 400)
 

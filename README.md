@@ -26,4 +26,5 @@ It runs database migrations, then starts. Put HTTPS in front of it and set these
 - `TRUSTED_PROXY_HOPS`: usually 1 behind one HTTPS proxy.
 - Files: `STORAGE_BACKEND=s3`, or mount a lasting disk at `/app/storage`.
 
-Run one copy only. Back up both the database and the files.
+Run one copy only. Back up both the database and the files; `scripts/backup.sh` does both and tests the result.
+`/api/health` answers 503 when the database or the background worker is not working. Set `ALERT_URL` to hear about errors.

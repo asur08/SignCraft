@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUp, ChevronLeft, FileText, MessageSquare, User } from 'lucide-react'
-import { api, inr, tel, when, type Quote, type RateItem } from '../lib/api'
+import { api, inr, tel, when, type Me, type Quote, type RateItem } from '../lib/api'
 import { Empty, Field, formObject, Select, useAction } from '../components/ui'
 import { useMe } from '../components/Shell'
 
@@ -9,6 +9,9 @@ export default function Quotes() {
   return <div className="page"><h1 className="mb-5">Quotes and WhatsApp inbox</h1>
     <div className="grid items-start gap-4 xl:grid-cols-[3fr_2fr]"><Inbox /><Calculator /></div><QuoteList /></div>
 }
+
+/** Without a connected WhatsApp nothing has gone out yet, so do not say it has. */
+const sent = (me: Me, done: string) => me.tenant.whatsapp_manual ? 'Saved. Send it from the bar at the top.' : done
 
 type Session = { phone: string; name: string; state: string; last_at: string; needs_reply: boolean; hidden_number: boolean; contact_phone: string
   quote: { id: string; number: string; total: string; status: string; lines: string[] } | null }
@@ -41,12 +44,12 @@ function Inbox() {
           {staff && chat && ['human', 'quoted', 'ordered'].includes(chat.state) && <button className="btn btn-plain px-2" disabled={busy} onClick={() => run(() => api(`${at}/bot`, { json: {} }), 'The bot will answer the next message')}>Back to bot</button>}</div>
         <div ref={end} tabIndex={0} role="log" aria-label="Messages" className="flex flex-1 flex-col gap-2 overflow-y-auto p-4 max-md:max-h-[55dvh]">{thread.data?.map(m => { const mine = m.direction !== 'in'; return <div key={m.id} className={`max-w-[85%] rounded-lg px-3.5 py-2 break-words whitespace-pre-line ${mine ? 'self-end bg-accent-fill text-white' : 'self-start bg-fill'}`}>
           {m.body}{m.document && <Attachment m={m} />}{m.saving && <p className="mt-1 text-sm">Saving this file…</p>}
-          {m.buttons.length > 0 && <p className="mt-1 text-sm">Buttons: {m.buttons.map(b => b.title).join(', ')}</p>}<span className={`mt-0.5 block text-xs ${mine ? '' : 'text-quiet'}`}>{when(m.at)}{{ queued: ', sending', delivered: ', delivered', read: ', read' }[m.status]}</span>
+          {m.buttons.length > 0 && <p className="mt-1 text-sm">Buttons: {m.buttons.map(b => b.title).join(', ')}</p>}<span className={`mt-0.5 block text-xs ${mine ? '' : 'text-quiet'}`}>{when(m.at)}{{ queued: ', sending', delivered: ', delivered', read: ', read', manual: ', not sent yet', by_hand: ', sent by you', not_sent: ', not sent' }[m.status]}</span>
           {m.error && <p role="alert" className="mt-1.5 rounded-md bg-stop-tint px-2.5 py-1.5 text-sm text-stop">{mine ? 'Not delivered: ' : 'Problem: '}{m.error}.
             {m.status === 'failed' && <button className="ml-1 font-semibold underline" disabled={busy} onClick={() => run(() => api(`/inbox/messages/${m.id}/retry`, { json: {} }), 'Sending again')}>Try again</button>}</p>}</div> })}</div>
         {staff && chat?.quote?.status === 'draft' && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule bg-accent-tint p-3"><div className="min-w-0 flex-1 basis-48"><p><span className="text-xl font-bold tabular-nums">{inr(chat.quote.total)}</span> <span className="text-sm">not sent yet</span></p>
           {chat.quote.lines.map(l => <p key={l} className="text-sm">{l}</p>)}</div>
-          <button className="btn btn-main" disabled={busy} onClick={() => run(() => api(`/quotes/${chat.quote!.id}/send`, { json: {} }), 'Price sent')}>Send this price</button></div>}
+          <button className="btn btn-main" disabled={busy} onClick={() => run(() => api(`/quotes/${chat.quote!.id}/send`, { json: {} }), sent(me, 'Price sent'))}>Send this price</button></div>}
         {staff && <form className="flex gap-2 border-t border-rule p-3" onSubmit={e => { e.preventDefault(); const f = e.currentTarget; run(() => api(`${at}/reply`, { json: formObject(f) })).then(r => { if (r !== undefined) f.reset() }) }}>
           <input name="text" className="field" aria-label="Reply as staff" placeholder="Reply as staff" required /><button className="btn btn-main size-11 shrink-0 p-0" aria-label="Send" disabled={busy}><ArrowUp size={20} /></button></form>}</>}</div>
     </div>
@@ -70,6 +73,7 @@ const Avatar = ({ name }: { name: string }) => <span aria-hidden="true" classNam
   {name ? name.split(/\s+/).slice(0, 2).map(w => [...w][0]).join('').toUpperCase() : <User size={18} />}</span>
 
 function Calculator() {
+  const me = useMe()
   const items = useQuery({ queryKey: ['rates'], queryFn: () => api<RateItem[]>('/rate-card') })
   const [spec, setSpec] = useState<Record<string, any>>({ unit: 'feet', quantity: '1', addons: [] }), [who, setWho] = useState({ customer_name: '', phone: '' })
   const { run, busy } = useAction()
@@ -79,7 +83,7 @@ function Calculator() {
   const set = (k: string) => (e: any) => setSpec({ ...spec, [k]: e.target.value })
   const sizes = item?.pricing_type === 'tiered_unit' ? Object.keys(item.tiers) : [], thick = item?.pricing_type === 'sheet_laser' ? Object.keys(item.tiers.thickness_rates) : []
   const opt = (l: string[]) => Object.fromEntries(l.map(x => [x, x])), p = ready ? price.data : undefined
-  const save = (send: boolean) => run(() => api('/quotes', { json: { ...who, lines: [spec], send } }), send ? 'Estimate sent on WhatsApp' : 'Estimate saved')
+  const save = (send: boolean) => run(() => api('/quotes', { json: { ...who, lines: [spec], send } }), send ? sent(me, 'Estimate sent on WhatsApp') : 'Estimate saved')
   const n = (k: string, label: string) => <Field label={label}><input className="field" type="number" min={0} step="any" value={spec[k] ?? ''} onChange={set(k)} /></Field>
   return <section className="panel grid gap-4"><h2>Quick quote</h2>
     <Field label="Item"><Select empty="Choose an item" value={spec.item_id ?? ''} options={Object.fromEntries((items.data ?? []).filter(i => i.is_active).map(i => [i.id, i.name]))} onChange={e => setSpec({ unit: 'feet', quantity: '1', addons: [], item_id: e.target.value })} /></Field>
@@ -99,9 +103,10 @@ function Calculator() {
 }
 
 function QuoteList() {
+  const me = useMe()
   const q = useQuery({ queryKey: ['quotes'], queryFn: () => api<Quote[]>('/quotes') }), { run, busy } = useAction()
   return <section className="panel @container mt-5"><h2 className="mb-3">Estimates</h2>{!q.data?.length ? <Empty icon={FileText}>Estimates you make or the bot sends appear here.</Empty> :
     <table className="stack w-full text-left"><thead><tr className="border-b border-rule">{['Number', 'Customer', 'Item', 'Total', 'Status', ''].map(h => <th key={h} className={`p-2 ${h === 'Total' ? 'text-right md:pr-8' : ''}`}>{h}</th>)}</tr></thead>
       <tbody>{q.data.map(x => <tr key={x.id} className="border-b border-rule last:border-0"><td className="p-2"><a className="link" href={x.pdf} target="_blank" rel="noreferrer">{x.number}</a></td><td data-label="Customer" className="p-2">{x.customer.name}</td><td data-label="Item" className="p-2">{x.lines[0]?.name}</td><td data-label="Total" className="p-2 text-right font-semibold md:pr-8">{inr(x.total)}</td>
-        <td data-label="Status" className="p-2"><span><span className={`pill ${x.status === 'converted' ? 'bg-go-tint text-go' : x.status === 'sent' ? 'bg-accent-tint text-accent' : 'bg-fill text-quiet'}`}>{x.status[0].toUpperCase() + x.status.slice(1)}</span>{x.source === 'whatsapp_bot' && <span className="ml-2 text-sm text-quiet">by bot</span>}{x.source === 'enquiry_form' && <span className="ml-2 text-sm text-quiet">from order form</span>}</span></td><td className="p-2 text-right">{x.status === 'draft' && <button className="btn mr-2" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/send`, { json: {} }), 'Estimate sent on WhatsApp')}>Send</button>}{['draft', 'sent'].includes(x.status) && <button className="btn" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/convert`, { json: {} }), 'Job created and advance link sent')}>Make job</button>}</td></tr>)}</tbody></table>}</section>
+        <td data-label="Status" className="p-2"><span><span className={`pill ${x.status === 'converted' ? 'bg-go-tint text-go' : x.status === 'sent' ? 'bg-accent-tint text-accent' : 'bg-fill text-quiet'}`}>{x.status[0].toUpperCase() + x.status.slice(1)}</span>{x.source === 'whatsapp_bot' && <span className="ml-2 text-sm text-quiet">by bot</span>}{x.source === 'enquiry_form' && <span className="ml-2 text-sm text-quiet">from order form</span>}</span></td><td className="p-2 text-right">{x.status === 'draft' && <button className="btn mr-2" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/send`, { json: {} }), sent(me, 'Estimate sent on WhatsApp'))}>Send</button>}{['draft', 'sent'].includes(x.status) && <button className="btn" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/convert`, { json: {} }), sent(me, 'Job created and advance link sent'))}>Make job</button>}</td></tr>)}</tbody></table>}</section>
 }

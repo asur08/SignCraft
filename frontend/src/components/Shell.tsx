@@ -4,6 +4,7 @@ import { Navigate, NavLink, Outlet, useOutletContext } from 'react-router-dom'
 import { Bell, IndianRupee, KanbanSquare, KeyRound, Layers, LogOut, MessageSquare, Settings as Cog, Users } from 'lucide-react'
 import { api, ApiError, day, when, type Me } from '../lib/api'
 import { Dialog, Empty, Field, formObject, Loading, useAction } from './ui'
+import Outbox from './Outbox'
 
 const NAV = [
   { to: '/', label: 'Shop Floor Board', short: 'Board', icon: KanbanSquare },
@@ -47,19 +48,22 @@ export default function Shell() {
         <button className="btn btn-icon" onClick={logout} aria-label="Log out"><LogOut size={18} /></button>
       </div>
     </aside>
-    <main id="main" className="min-w-0 flex-1 pb-(--tabs)"><TrialNote me={me.data} /><Outlet context={me.data} /></main>
+    <main id="main" className="min-w-0 flex-1 pb-(--tabs)"><TrialNote me={me.data} />{user.role !== 'machine_operator' && <Outbox />}<Outlet context={me.data} /></main>
   </div>
 }
 
 /** Shown in the last week of the free trial, and after it ends, when the shop can look but not change anything. */
 function TrialNote({ me }: { me: Me }) {
-  const { trial_ends_at: ends, trial_over: over } = me.tenant, owner = me.user.role === 'owner'
+  const { trial_ends_at: ends, trial_over: over, past_due: unpaid, locked } = me.tenant, owner = me.user.role === 'owner'
+  const paused = 'New jobs are paused. You can still finish work in hand and take payments.'
+  if (unpaid || (locked && !over)) return <p role="status" className="border-b border-rule bg-wait-tint px-4 py-3 font-semibold text-wait md:px-8">
+    {locked ? `Your subscription is not active. ${paused}` : 'A subscription payment failed. Pay within 7 days to keep adding new jobs.'}{owner && <> <NavLink className="link" to="/settings#plan">Renew</NavLink></>}</p>
   if (!ends) return null
   const left = Math.ceil((+new Date(ends) - Date.now()) / 86400000)
   if (!over && left > 7) return null
   const next = owner ? <> <NavLink className="link" to="/settings#plan">Choose a plan</NavLink> to keep working.</> : ' Ask the shop owner to choose a plan.'
   return <p role="status" className={`border-b border-rule bg-wait-tint px-4 py-3 text-wait md:px-8 ${over ? 'font-semibold' : ''}`}>
-    {over ? `Your free trial ended on ${day(ends)}. You can still see everything, but nothing new can be saved.` : `Your free trial ends on ${day(ends)}.`}{next}</p>
+    {over ? `Your free trial ended on ${day(ends)}. ${paused}` : `Your free trial ends on ${day(ends)}.`}{next}</p>
 }
 
 export function Mark({ size = 32 }: { size?: number }) {

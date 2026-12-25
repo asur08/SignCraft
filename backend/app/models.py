@@ -82,6 +82,7 @@ class Tenant(Timestamps, Base):
     subscription_status: Mapped[str] = mapped_column(String(20), default="active")
     # Self-serve signups get an end date; empty means no limit (pilot and demo shops).
     trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    past_due_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # first failed charge
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     next_quote_number: Mapped[int] = mapped_column(Integer, default=1001)
     next_job_number: Mapped[int] = mapped_column(Integer, default=1001)
@@ -254,6 +255,7 @@ class Payment(TenantScoped, Base):
     voided_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
     void_reason: Mapped[str] = mapped_column(Text, default="", server_default="")
     receipt_pdf_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    provider_url: Mapped[str] = mapped_column(String(500), default="", server_default="")  # Razorpay's own page
     __table_args__ = (
         parent("job_id", "jobs"), UniqueConstraint("tenant_id", "request_key"),
         CheckConstraint("amount > 0", name="ck_amount_positive"),

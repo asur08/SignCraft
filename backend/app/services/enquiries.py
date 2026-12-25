@@ -13,6 +13,7 @@ from ..errors import AppError
 from ..models import CATEGORIES, Enquiry, Notification, Quote, RateCardItem, Tenant, utcnow
 from . import gst as tax
 from . import intake, storage, whatsapp
+from .plan import locked
 from .jobs import find, get_or_create_customer, parse_due
 from .nlp import normalize_phone
 
@@ -24,8 +25,7 @@ KINDS = {"per_sqft": "area", "tiered_unit": "size", "sheet_laser": "size", "cust
 
 def accepting(tenant: Tenant) -> bool:
     """A shop that is switched off, unpaid or past its free trial does not take new enquiries."""
-    from ..api.auth import trial_over
-    return tenant.is_active and tenant.subscription_status == "active" and not trial_over(tenant)
+    return tenant.is_active and not locked(tenant)
 
 
 def menu() -> list[dict]:

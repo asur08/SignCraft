@@ -35,6 +35,7 @@ class Config:
     platform_key_secret: str
     platform_webhook_secret: str
     plan_ids: dict
+    alert_url: str = ""
     web_dir: Path = ROOT / "frontend" / "dist"
     run_worker: bool = True
     rate_limits: bool = True
@@ -71,6 +72,7 @@ def load_config(**overrides) -> Config:
         platform_webhook_secret=e("PLATFORM_RAZORPAY_WEBHOOK_SECRET") or DEV_SECRET,
         plan_ids={"starter": e("RAZORPAY_PLAN_STARTER", ""), "pro": e("RAZORPAY_PLAN_PRO", "")},
         trial_days=int(e("TRIAL_DAYS", "14")),
+        alert_url=e("ALERT_URL", ""),
     )
     cfg = replace(cfg, **overrides)
     Fernet(cfg.encryption_key)

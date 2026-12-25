@@ -66,7 +66,7 @@ export type RateItem = {
 }
 export type Me = {
   user: { name: string; role: string; email: string }
-  tenant: { name: string; color: string; plan: string; slug: string; charges_gst: boolean; trial_ends_at: string | null; trial_over: boolean }
+  tenant: { name: string; color: string; plan: string; slug: string; charges_gst: boolean; trial_ends_at: string | null; trial_over: boolean; locked: boolean; past_due: boolean; whatsapp_manual: boolean }
   sandbox: boolean
 }
 export type Quote = { id: string; number: string; lines: any[]; subtotal: string; gst: string; total: string; pdf: string; status: string; source: string; created_at: string; customer: Customer }

@@ -14,6 +14,7 @@ from ..models import Customer, Notification, Quote, RateCardItem, WhatsAppMessag
 from . import documents, llm, nlp, storage, whatsapp
 from . import gst as tax
 from .jobs import convert_quote, find, get_or_create_customer, next_number
+from .plan import locked
 from .whatsapp import is_phone
 
 MENU = (("flex_signage", "Flex & Signage"), ("trophies_mementos", "Trophies & Mementos"),
@@ -229,6 +230,13 @@ def _laser_request(session, item, data: dict) -> None:
               "will reply with the price.")
 
 
+def _call_us(session, text: str) -> None:
+    """The shop cannot take new orders in SignCraft. The customer is told to ring, and staff still see the message."""
+    phone = whatsapp.current_tenant().phone
+    number = f" on {phone}" if phone else ""
+    _to_staff(session, "A customer wants to order", f"Please call us{number} to place your order. / ഓർഡർ ചെയ്യാൻ ദയവായി വിളിക്കൂ.", text)
+
+
 def _count(data: dict) -> str:
     return f"{data['quantity']} {'packs' if data.get('in_packs') else 'pcs'}"
 
@@ -302,6 +310,9 @@ def _confirm(session, quote_id: str, text: str) -> None:
     if quote.status == "converted":
         whatsapp.send(session.customer_phone, "Your order is already confirmed. We will message you here with updates.")
         return
+    if locked(whatsapp.current_tenant()):
+        _call_us(session, text)
+        return
     job, link = convert_quote(quote)
     session.current_state = "ordered"
     pay = f"\nPay the 50% advance of {documents.inr(link.amount)} here: {link.link_url}" if link else ""
@@ -342,6 +353,9 @@ def _session(address: str, name: str = "") -> WhatsAppSession:
 
 
 def _start(session, text: str = "") -> None:
+    if locked(whatsapp.current_tenant()):
+        _call_us(session, text or "Asked to start an order")
+        return
     session.current_state, session.collected_data_json = "collect:category", {}
     if text:
         _collect(session, text)
@@ -393,6 +407,9 @@ def handle_message(phone: str, text: str, *, name: str = "", button_id: str = ""
 
 def _collect(session, text: str) -> None:
     """One more answer on the way to an estimate."""
+    if locked(whatsapp.current_tenant()):
+        _call_us(session, text)
+        return
     if nlp.several(text):
         _to_staff(session, "A customer wants more than one thing", TEAM_WILL_REPLY, text)
         return

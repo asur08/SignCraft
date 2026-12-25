@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from ..db import current_tenant_id, db, tenant_scope
 from ..errors import AppError
-from ..models import Notification, Tenant, WhatsAppMessage, WhatsAppSession
+from ..models import Notification, Tenant, WhatsAppMessage, WhatsAppSession, utcnow
 from ..services import intake
 from ..services import whatsapp as wa
 from ..services.jobs import capture_link
@@ -241,6 +241,10 @@ def platform():
         t = db.scalar(select(Tenant).where(Tenant.razorpay_subscription_id == sub_id).with_for_update())
         if t and at > t.subscription_event_at:  # replayed and late events change nothing
             t.subscription_event_at = at
+            if status == "past_due" and t.subscription_status != "past_due":
+                t.past_due_since = utcnow()
+            elif status == "active":
+                t.past_due_since = None
             t.subscription_status = status
             plan = next((p for p, pid in cfg().plan_ids.items() if pid and pid == sub.get("plan_id")), None)
             if plan and status == "active":

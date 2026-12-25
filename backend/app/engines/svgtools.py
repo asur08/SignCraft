@@ -51,7 +51,35 @@ def parse_svg(data: bytes):
                 del el.attrib[key]
         if local(el) == "style" and re.search(r"@import|\\|url\((?!\s*['\"]?\s*#)", el.text or "", re.I):
             el.text = ""
+    _limit_use(root)
     return root
+
+
+MAX_DRAWN = 100_000
+
+
+def _limit_use(root) -> None:
+    """<use> draws another element again, so a tiny file can ask for billions of shapes. Refuse those."""
+    ids = {el.get("id"): el for el in root.iter() if isinstance(el.tag, str) and el.get("id")}
+    seen: dict = {}
+
+    def drawn(el, open_uses: tuple) -> int:
+        if el in seen:
+            return seen[el]
+        total = 1 + sum(drawn(c, open_uses) for c in el if isinstance(c.tag, str))
+        if local(el) == "use":
+            ref = next((v for k, v in el.attrib.items() if etree.QName(k).localname == "href"), "").strip()
+            target = ids.get(ref[1:]) if ref.startswith("#") else None
+            if target is not None:
+                if target in open_uses or len(open_uses) > 30:
+                    raise AppError("This SVG repeats itself without end. Export it again as plain SVG.")
+                total += drawn(target, (*open_uses, target))
+        if total > MAX_DRAWN:
+            raise AppError("This SVG has too many repeated shapes. Export it again with fewer copies.")
+        seen[el] = total
+        return total
+
+    drawn(root, ())
 
 
 def length(value: str | None, default=0.0) -> float:

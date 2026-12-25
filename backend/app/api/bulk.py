@@ -4,6 +4,7 @@ from flask import Blueprint, request
 
 from ..db import db
 from ..engines import datasource, merge, pricing, proof, vectorize
+from ..engines.limits import heavy
 from ..errors import AppError
 from ..models import Job
 from ..services import jobs as svc
@@ -28,9 +29,7 @@ def parse_file():
 @bp.post("/bulk/template")
 @roles("designer", "counter_staff")
 def inspect():
-    root = merge.load_template(*upload("template", ("svg", "pdf")))
-    w, h, _ = merge.S.geometry(root)
-    return ok({"tags": merge.template_tags(root), "width_mm": round(w, 2), "height_mm": round(h, 2)})
+    return ok(heavy(merge.describe, *upload("template", ("svg", "pdf"))))
 
 
 def _options() -> merge.MergeOptions:
@@ -64,9 +63,7 @@ def run():
     tpl, name = upload("template", ("svg", "pdf"))
     rows, opts = _rows(), _options()
     job = svc.find(Job, request.form["job_id"], "Job", lock=True) if request.form.get("job_id") else None
-    result = merge.merge(merge.load_template(tpl, name), rows, opts)
-    # Clients check one name per page, so the proof uses pieces even when the print file is nested.
-    flat = result.pdf if not opts.nest else merge.S.merge_pdfs([merge.S.svg_to_pdf(s) for s in result.piece_svgs])
+    result, flat = heavy(merge.run_template, tpl, name, rows, opts)
     out = {"rows": len(rows), "warnings": result.warnings, "sheets": result.sheets, "per_sheet": result.per_sheet,
            "utilization": result.utilization, "zip": file_url(storage.save(result.zip, "bulk", "zip"))}
     if job:
@@ -76,7 +73,7 @@ def run():
         a = artwork_json(art)
         return ok({**out, "pdf": a["print_pdf"], "svg": a["print_svg"], "proof": a["proof_pdf"], "preview": a["thumb"],
                    "artwork": a}, 201)
-    pages, proof_pdf = proof.build_proof(flat, "proof.pdf", whatsapp.current_tenant().name)
+    pages, proof_pdf = heavy(proof.build_proof, flat, "proof.pdf", whatsapp.current_tenant().name)
     return ok({**out, "pdf": file_url(storage.save(result.pdf, "bulk", "pdf")),
                "svg": file_url(storage.save(result.svg, "bulk", "svg")),
                "proof": file_url(storage.save(proof_pdf, "bulk", "pdf")),
@@ -90,8 +87,8 @@ def trace():
     data, _ = upload("file", ("png", "jpg", "jpeg", "webp"))
     raw = request.form.get("threshold")
     level = int(pricing.num(raw, "Threshold")) if raw else None
-    r = vectorize.vectorize(data, invert=request.form.get("invert") == "1", threshold=level)
-    preview = proof.png(proof.rasterize(r["pdf"], "x.pdf")[0])
+    r = heavy(vectorize.vectorize, data, request.form.get("invert") == "1", level)
+    preview = heavy(proof.preview, r["pdf"])
     return ok({"paths": r["paths"], "svg": file_url(storage.save(r["svg"], "vector", "svg")),
                "pdf": file_url(storage.save(r["pdf"], "vector", "pdf")),
                "preview": file_url(storage.save(preview, "vector", "png"))}, 201)
