@@ -119,7 +119,12 @@ class RateCardItem(TenantScoped, Base):
     gst_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=18)
     hsn_code: Mapped[str] = mapped_column(String(8), default="", server_default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    __table_args__ = (own_key(), one_of("category", CATEGORIES), one_of("pricing_type", PRICING_TYPES))
+    # Off: the WhatsApp bot collects the details and staff check the price before it goes out.
+    instant_price: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Pieces in one priced unit, such as a box of 100 cards. Customers ask in pieces; the rate is per pack.
+    pack_size: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    __table_args__ = (own_key(), one_of("category", CATEGORIES), one_of("pricing_type", PRICING_TYPES),
+                      CheckConstraint("pack_size > 0", name="ck_pack_size"))
 
 
 class Customer(TenantScoped, Base):
@@ -176,9 +181,14 @@ class Job(TenantScoped, Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invoice_number: Mapped[str | None] = mapped_column(String(30))
     invoice_pdf_url: Mapped[str] = mapped_column(String(500), default="")
+    # Set once, on the day the bill is made. The bill is never made again.
+    invoiced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invoice_json: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    request_key: Mapped[str | None] = mapped_column(String(64))  # one per "New job" form, so a retry cannot save it twice
     assigned_to_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     __table_args__ = (
         own_key(), UniqueConstraint("tenant_id", "job_number"), UniqueConstraint("tenant_id", "invoice_number"),
+        UniqueConstraint("tenant_id", "request_key"),
         parent("customer_id", "customers"), parent("quote_id", "quotes"), parent("assigned_to_user_id", "users"),
         one_of("status", JOB_STATUSES), one_of("category", CATEGORIES),
         one_of("payment_status", ("unpaid", "partial", "paid")),
@@ -236,28 +246,42 @@ class Payment(TenantScoped, Base):
     link_url: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(20), default="pending")
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    request_key: Mapped[str | None] = mapped_column(String(64))  # one per payment form, so a retry cannot count twice
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    recorded_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    # A wrong entry is voided with a reason, never deleted.
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    voided_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    void_reason: Mapped[str] = mapped_column(Text, default="", server_default="")
+    receipt_pdf_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
     __table_args__ = (
-        parent("job_id", "jobs"), CheckConstraint("amount > 0", name="ck_amount_positive"),
+        parent("job_id", "jobs"), UniqueConstraint("tenant_id", "request_key"),
+        CheckConstraint("amount > 0", name="ck_amount_positive"),
         CheckConstraint("status <> 'captured' OR paid_at IS NOT NULL", name="ck_captured_paid_at"),
-        one_of("payment_type", ("advance", "balance", "full")),
+        one_of("payment_type", ("advance", "balance", "full", "refund")),
         one_of("payment_mode", ("upi_link", "upi_qr", "cash", "card", "bank_transfer")),
-        one_of("status", ("pending", "captured", "cancelled")),
+        one_of("status", ("pending", "captured", "cancelled", "voided")),
     )
 
 
 class WhatsAppSession(TenantScoped, Base):
     __tablename__ = "whatsapp_sessions"
-    customer_phone: Mapped[str] = mapped_column(String(20))
+    # The chat's address: a phone number, or Meta's user ID ("IN.abc") when the customer hides their number.
+    customer_phone: Mapped[str] = mapped_column(String(160))
+    contact_phone: Mapped[str] = mapped_column(String(20), default="", server_default="")  # typed by such a customer
+    provider_user_id: Mapped[str] = mapped_column(String(160), default="", server_default="")  # Meta's ID, once known
     customer_name: Mapped[str] = mapped_column(String(160), default="")
     current_state: Mapped[str] = mapped_column(String(30), default="menu")
     collected_data_json: Mapped[dict] = mapped_column(JSONB, default=dict)
     last_message_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_staff_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    needs_reply: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # a person must answer
     __table_args__ = (UniqueConstraint("tenant_id", "customer_phone"),)
 
 
 class WhatsAppMessage(TenantScoped, Base):
     __tablename__ = "whatsapp_messages"
-    customer_phone: Mapped[str] = mapped_column(String(20), index=True)
+    customer_phone: Mapped[str] = mapped_column(String(160), index=True)
     direction: Mapped[str] = mapped_column(String(10))
     kind: Mapped[str] = mapped_column(String(20), default="text")
     body: Mapped[str] = mapped_column(Text, default="")
@@ -266,6 +290,17 @@ class WhatsAppMessage(TenantScoped, Base):
     status: Mapped[str] = mapped_column(String(20), default="sent")
     __table_args__ = (UniqueConstraint("tenant_id", "provider_message_id"),
                       Index("ix_messages_thread", "tenant_id", "customer_phone", "created_at"))
+
+
+class ChangeLog(TenantScoped, Base):
+    """Who edited a job or a customer, and what it said before."""
+    __tablename__ = "change_log"
+    job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    by_name: Mapped[str] = mapped_column(String(120))
+    changes_json: Mapped[list] = mapped_column(JSONB)
+    __table_args__ = (parent("job_id", "jobs"), parent("customer_id", "customers"),
+                      Index("ix_change_log_job", "tenant_id", "job_id", "created_at"))
 
 
 class Notification(TenantScoped, Base):

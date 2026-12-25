@@ -1,14 +1,16 @@
-from flask import Blueprint, Response, request
+from flask import Blueprint, Response, g, request
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from ..db import db
 from ..engines import pricing
 from ..errors import AppError
-from ..models import ArtworkVersion, Customer, Job, Notification, Payment, User
+from ..models import ArtworkVersion, ChangeLog, Customer, Job, Notification, Payment, User
 from ..services import jobs as svc
 from ..services import nlp, storage
+from ..services.gst import hsn_code
 from ..services.gst import rate as gst_rate
-from .common import artwork_json, body, job_json, ok, payment_json, roles, text, upload
+from .common import artwork_json, body, change_json, job_json, ok, payment_json, roles, text, upload
 
 bp = Blueprint("jobs", __name__)
 PROOF_TYPES = ("pdf", "png", "jpg", "jpeg")
@@ -27,7 +29,9 @@ def serialize(jobs: list[Job]) -> list[dict]:
 @bp.get("/jobs")
 def list_jobs():
     q = select(Job).where(Job.status != "cancelled")
-    if request.args.get("delivered") != "1":
+    if request.args.get("owed") == "1":  # goods are out, money is not in
+        q = q.where(Job.status == "delivered", Job.balance_due > 0)
+    elif request.args.get("delivered") != "1":
         q = q.where(Job.status != "delivered")
     return ok(serialize(list(db.scalars(q.order_by(Job.due_at.asc().nulls_last(), Job.created_at).limit(500)))))
 
@@ -38,7 +42,8 @@ def get_job(job_id):
     arts = db.scalars(select(ArtworkVersion).where(ArtworkVersion.job_id == job.id)
                       .order_by(ArtworkVersion.version_number.desc()))
     pays = db.scalars(select(Payment).where(Payment.job_id == job.id).order_by(Payment.created_at.desc()))
-    return ok({**serialize([job])[0], "versions": [artwork_json(a) for a in arts],
+    changes = db.scalars(select(ChangeLog).where(ChangeLog.job_id == job.id).order_by(ChangeLog.created_at.desc()))
+    return ok({**serialize([job])[0], "changes": [change_json(c) for c in changes], "versions": [artwork_json(a) for a in arts],
                "payments": [payment_json(p) for p in pays]})
 
 
@@ -46,18 +51,40 @@ def get_job(job_id):
 @roles("counter_staff", "designer")
 def create():
     d = body()
+    key = svc.request_key(d.get("request_key"))
+    if done := _saved_job(key, d):
+        return ok(serialize([done])[0])
+    try:
+        job = _create(d, key)
+        db.commit()
+    except IntegrityError:  # the same form arrived twice at once, and the other one won
+        db.rollback()
+        done = _saved_job(key, d)
+        if done is None:
+            raise
+        return ok(serialize([done])[0])
+    return ok(serialize([job])[0], 201)
+
+
+def _saved_job(key: str | None, d: dict) -> Job | None:
+    job = db.scalar(select(Job).where(Job.request_key == key)) if key else None
+    if job and (job.title != text(d, "title", 200) or job.total_amount != pricing.money(pricing.num(d.get("total_amount") or 0, "Total"))):
+        raise AppError(f"This form was already saved as {job.job_number}. Open that job to change it.", 409, "ALREADY_SAVED")
+    return job
+
+
+def _create(d: dict, key: str | None) -> Job:
     customer = svc.get_or_create_customer(text(d, "customer_name", 160, "Enter the customer's name."),
                                           text(d, "phone", 30, "Enter a WhatsApp number."))
     job = svc.create_job(
         customer=customer, title=text(d, "title", 200, "Give the job a title."), category=text(d, "category", 40),
         total=d.get("total_amount") or 0, quantity=d.get("quantity") or 1, specs=text(d, "specifications", 5000),
         due_at=svc.parse_due(d.get("due_at")), machine=d.get("machine"), gst_percent=gst_rate(d.get("gst_percent", 18)),
-        hsn=d.get("hsn_code"))
+        hsn=d.get("hsn_code"), request_key=key)
     advance = pricing.num(d.get("advance_paid") or 0, "Advance")
     if advance > 0:
-        svc.record_payment(job, advance, text(d, "payment_mode", 20))
-    db.commit()
-    return ok(serialize([job])[0], 201)
+        svc.record_payment(job, advance, text(d, "payment_mode", 20), by=g.user.name)
+    return job
 
 
 @bp.post("/jobs/smart-paste")
@@ -70,27 +97,30 @@ def smart_paste():
 @roles("counter_staff", "designer")
 def update(job_id):
     d, job = body(), svc.find(Job, job_id, "Job", lock=True)
-    if job.status == "delivered":
-        raise AppError("A delivered job cannot be edited.", 409, "ALREADY_DELIVERED")
+    if job.status in ("delivered", "cancelled"):
+        raise AppError(f"A {job.status} job cannot be edited.", 409,
+                       "ALREADY_DELIVERED" if job.status == "delivered" else "JOB_CLOSED")
+    changes = {}
     if "title" in d:
-        job.title = text(d, "title", 200, "Give the job a title.")
+        changes["title"] = text(d, "title", 200, "Give the job a title.")
     if "specifications" in d:
-        job.specifications_text = text(d, "specifications", 5000)
+        changes["specifications_text"] = text(d, "specifications", 5000)
+    if "quantity" in d:
+        changes["quantity"] = pricing.quantity(d["quantity"])
+    if "due_at" in d:
+        changes["due_at"] = svc.parse_due(d["due_at"])
+    if "hsn_code" in d:
+        changes["hsn_code"] = hsn_code(d["hsn_code"])
+    if "total_amount" in d:
+        changes["total_amount"] = pricing.money(pricing.num(d["total_amount"], "Total"))
+    svc.edit_job(job, changes, g.user.name, reason=text(d, "reason", 300),
+                 gst_percent=gst_rate(d["gst_percent"]) if d.get("gst_percent") not in (None, "") else None)
+    if d.get("phone"):
+        svc.change_job_customer(job, text(d, "customer_name", 160), text(d, "phone", 30), g.user.name)
     if "machine" in d:
         job.machine_tag = svc.machine_tag(d["machine"])
-    if "due_at" in d:
-        job.due_at = svc.parse_due(d["due_at"])
     if "assigned_to" in d:
         job.assigned_to_user_id = svc.find(User, d["assigned_to"], "User").id if d["assigned_to"] else None
-    if "total_amount" in d:
-        total = pricing.money(pricing.num(d["total_amount"], "Total"))
-        if total < job.amount_paid:
-            raise AppError("Total cannot be less than what is already paid.")
-        ratio = job.gst_amount / job.total_amount if job.total_amount else 0
-        job.total_amount, job.gst_amount = total, pricing.money(total * ratio)
-        job.balance_due = total - job.amount_paid
-        svc.recalc(job)
-        svc.retire_links(job)
     db.commit()
     return ok(serialize([job])[0])
 
@@ -116,9 +146,36 @@ def _require_counter():
 @roles("counter_staff")
 def pay(job_id):
     d, job = body(), svc.find(Job, job_id, "Job", lock=True)
-    svc.record_payment(job, d.get("amount"), text(d, "mode", 20))
+    svc.record_payment(job, d.get("amount"), text(d, "mode", 20), key=svc.request_key(d.get("request_key")), by=g.user.name)
     db.commit()
     return ok(serialize([job])[0], 201)
+
+
+@bp.post("/jobs/<job_id>/refunds")
+@roles("counter_staff")
+def refund(job_id):
+    d, job = body(), svc.find(Job, job_id, "Job", lock=True)
+    svc.record_refund(job, d.get("amount"), text(d, "mode", 20), text(d, "reason", 300, "Say why you returned the money."),
+                      key=svc.request_key(d.get("request_key")), by=g.user.name)
+    db.commit()
+    return ok(serialize([job])[0], 201)
+
+
+@bp.post("/jobs/<job_id>/payments/<payment_id>/correct")
+@roles("counter_staff")
+def correct(job_id, payment_id):
+    """Void a wrong entry and, when the right amount is given, record that in the same step."""
+    d, job = body(), svc.find(Job, job_id, "Job", lock=True)
+    reason = text(d, "reason", 300, "Say what was wrong.")
+    old = svc.void_payment(job, payment_id, reason, g.user.name)
+    if pricing.num(d.get("amount") or 0, "Amount") > 0:
+        again = {"key": None, "by": g.user.name}
+        if old.payment_type == "refund":
+            svc.record_refund(job, d["amount"], text(d, "mode", 20), old.note, **again)
+        else:
+            svc.record_payment(job, d["amount"], text(d, "mode", 20), **again)
+    db.commit()
+    return ok(serialize([job])[0])
 
 
 @bp.post("/jobs/<job_id>/payment-link")

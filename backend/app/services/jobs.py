@@ -4,14 +4,14 @@ import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from ..db import current_tenant_id, db
 from ..engines import pricing, proof
 from ..errors import AppError
 from ..models import (
-    CATEGORIES, JOB_STATUSES, MACHINE_TAGS, ArtworkVersion, BackgroundTask, Customer, Job, Notification, Payment, Quote,
+    CATEGORIES, JOB_STATUSES, MACHINE_TAGS, ArtworkVersion, BackgroundTask, ChangeLog, Customer, Job, Notification, Payment, Quote,
     RateCardItem, Tenant,
     utcnow,
 )
@@ -92,7 +92,7 @@ def machine_tag(value):
 
 
 def create_job(*, customer: Customer, title: str, category: str, total, gst=None, quantity=1, specs="", due_at=None,
-               machine=None, quote_id=None, gst_percent=18, hsn="") -> Job:
+               machine=None, quote_id=None, gst_percent=18, hsn="", request_key=None) -> Job:
     if category not in CATEGORIES:
         raise AppError("Choose a category.")
     if not (title or "").strip():
@@ -108,25 +108,44 @@ def create_job(*, customer: Customer, title: str, category: str, total, gst=None
         hsn_code=tax.hsn_code(hsn),
         quantity=pricing.quantity(quantity), status="new", due_at=due_at, total_amount=total,
         gst_amount=gst if gst is not None else pricing.gst_from_inclusive(total, percent),
-        amount_paid=ZERO, balance_due=total, payment_status="unpaid" if total else "paid", on_credit=False)
+        amount_paid=ZERO, balance_due=total, payment_status="unpaid" if total else "paid", on_credit=False,
+        request_key=request_key)
     db.add(job)
     db.flush()
     db.refresh(customer, ["total_orders"])
     return job
 
 
+def request_key(value) -> str | None:
+    key = "" if value is None else str(value).strip()
+    if len(key) > 64:
+        raise AppError("Request key is too long.")
+    return key or None
+
+
 def recalc(job: Job) -> None:
-    """amount_paid is always the sum of captured payments."""
+    """amount_paid is always the captured payments less the captured refunds."""
     db.flush()
-    paid = db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(
+    paid = db.scalar(select(func.coalesce(func.sum(
+        case((Payment.payment_type == "refund", -Payment.amount), else_=Payment.amount)), 0)).where(
         Payment.job_id == job.id, Payment.status == "captured"))
+    if paid < 0:
+        raise AppError("The refunds would be more than the money received. Correct the refund first.")
     job.amount_paid = pricing.money(paid)
     job.balance_due = max(job.total_amount - job.amount_paid, ZERO)
     job.payment_status = "paid" if job.balance_due == 0 else "partial" if job.amount_paid else "unpaid"
+    if job.status == "delivered" and job.balance_due > 0:
+        job.on_credit = True  # goods are out and money is owed
     db.flush()
     customer = find(Customer, job.customer_id, "Customer", lock=True)
-    customer.total_spend = pricing.money(db.scalar(
-        select(func.coalesce(func.sum(Job.amount_paid), 0)).where(Job.customer_id == customer.id)))
+    recount(customer)
+
+
+def recount(customer: Customer) -> None:
+    db.flush()
+    customer.total_orders, spend = db.execute(select(
+        func.count(Job.id), func.coalesce(func.sum(Job.amount_paid), 0)).where(Job.customer_id == customer.id)).one()
+    customer.total_spend = pricing.money(spend)
 
 
 def _payment_type(job: Job, amount: Decimal) -> str:
@@ -135,20 +154,74 @@ def _payment_type(job: Job, amount: Decimal) -> str:
     return "balance" if amount >= job.balance_due else "advance"
 
 
-def record_payment(job: Job, amount, mode: str) -> Payment:
+def _seen(job: Job, key: str | None, amount: Decimal, mode: str, refund: bool = False) -> Payment | None:
+    """The entry an earlier try of this same form already saved. The caller holds the job lock."""
+    p = db.scalar(select(Payment).where(Payment.request_key == key)) if key else None
+    if p and (p.job_id != job.id or p.amount != amount or p.payment_mode != mode or (p.payment_type == "refund") != refund):
+        raise AppError(f"{documents.inr(p.amount)} was already saved from this form. Close and open the job to see it.",
+                       409, "ALREADY_SAVED")
+    return p
+
+
+def record_payment(job: Job, amount, mode: str, *, key: str | None = None, by: str = "") -> Payment:
     if mode not in COUNTER_MODES:
         raise AppError("Choose how the customer paid.")
-    _not_cancelled(job)
     amount = pricing.money(pricing.num(amount, "Amount", strict=True))
+    if earlier := _seen(job, key, amount, mode):
+        return earlier
+    _not_cancelled(job)
     if amount > job.balance_due:
         raise AppError(f"That is more than the balance of {documents.inr(job.balance_due)}.")
     p = Payment(job_id=job.id, amount=amount, payment_type=_payment_type(job, amount), payment_mode=mode,
-                status="captured", paid_at=utcnow())
+                status="captured", paid_at=utcnow(), request_key=key, recorded_by=by)
     db.add(p)
     recalc(job)
     retire_links(job)
+    _receipt(job, p)
     finalize(job)
     return p
+
+
+def record_refund(job: Job, amount, mode: str, reason: str, *, key: str | None = None, by: str = "") -> Payment:
+    """Money handed back to the customer. Allowed on cancelled and delivered jobs too."""
+    if mode not in COUNTER_MODES:
+        raise AppError("Choose how you returned the money.")
+    amount = pricing.money(pricing.num(amount, "Amount", strict=True))
+    if earlier := _seen(job, key, amount, mode, refund=True):
+        return earlier
+    if amount > job.amount_paid:
+        raise AppError(f"That is more than the {documents.inr(job.amount_paid)} the customer has paid.")
+    p = Payment(job_id=job.id, amount=amount, payment_type="refund", payment_mode=mode, status="captured",
+                paid_at=utcnow(), request_key=key, recorded_by=by, note=reason)
+    db.add(p)
+    recalc(job)
+    retire_links(job)
+    return p
+
+
+def void_payment(job: Job, payment_id, reason: str, by: str) -> Payment:
+    """Take a wrong entry out of the sums. The entry stays on the job with who, when and why."""
+    p = find(Payment, payment_id, "Payment", lock=True)
+    if p.job_id != job.id:
+        raise AppError("Payment not found", 404, "NOT_FOUND")
+    if p.status != "captured":
+        raise AppError("This entry is not counted, so there is nothing to correct.", 409, "NOT_COUNTED")
+    if p.razorpay_payment_link_id:
+        raise AppError("This money came through a payment link, so it is real. Record a refund instead.")
+    p.status, p.voided_at, p.voided_by, p.void_reason = "voided", utcnow(), by, reason
+    recalc(job)
+    retire_links(job)
+    return p
+
+
+def _receipt(job: Job, p: Payment) -> None:
+    """The bill keeps its date and amounts, so money that comes after it gets its own paper."""
+    if not job.invoice_number:
+        return
+    n = db.scalar(select(func.count(Payment.id)).where(Payment.job_id == job.id, Payment.receipt_pdf_url != "")) + 1
+    customer = find(Customer, job.customer_id, "Customer")
+    p.receipt_pdf_url = storage.save(documents.receipt_pdf(
+        whatsapp.current_tenant(), customer, job, p, f"{job.job_number}-R{n}"), "receipts", "pdf")
 
 
 def _not_cancelled(job: Job) -> None:
@@ -206,6 +279,7 @@ def capture_link(link_id: str, payment_id: str, amount: Decimal) -> Job | None:
     p.status, p.razorpay_payment_id, p.amount, p.paid_at = "captured", payment_id, amount, utcnow()
     recalc(job)
     retire_links(job)
+    _receipt(job, p)
     excess = job.amount_paid if job.status == "cancelled" else job.amount_paid - job.total_amount
     if excess > 0:
         _refund_due(job, excess, "The job is cancelled but the customer paid" if job.status == "cancelled"
@@ -284,12 +358,13 @@ def _deliver(job: Job, settlement: dict | None) -> Job:
                 raise AppError("Choose how the customer paid.")
             record_payment(job, job.balance_due, mode)
     job.status, job.delivered_at = "delivered", utcnow()
+    issue_invoice(job)
     finalize(job)
     return job
 
 
 def finalize(job: Job) -> None:
-    """Once delivered and paid: invoice, then a thank-you with the review link two hours later."""
+    """Once delivered and paid: a thank-you with the review link two hours later."""
     if job.status != "delivered" or job.balance_due > 0:
         return
     already = db.scalar(select(BackgroundTask.id).where(
@@ -301,12 +376,18 @@ def finalize(job: Job) -> None:
 
 
 def issue_invoice(job: Job) -> str:
-    """A credit sale is invoiced on delivery day with the balance shown, so this can run before payment."""
-    if not job.invoice_number:
-        job.invoice_number = next_invoice_number()
-    customer = find(Customer, job.customer_id, "Customer")
-    job.invoice_pdf_url = storage.save(
-        documents.invoice_pdf(whatsapp.current_tenant(), customer, job, invoice_lines(job)), "invoices", "pdf")
+    """Made once, at delivery, with the balance shown. A bill the customer holds must never change."""
+    if job.invoice_number:
+        return job.invoice_pdf_url
+    tenant, customer = whatsapp.current_tenant(), find(Customer, job.customer_id, "Customer")
+    lines = invoice_lines(job)
+    job.invoice_number, job.invoiced_at = next_invoice_number(), utcnow()
+    job.invoice_json = pricing.to_json({
+        "title": tax.document_title(tenant), "gstin": tenant.gstin, "place_of_supply": tax.place_of_supply(tenant, customer),
+        "interstate": tax.is_interstate(tenant, customer), "lines": lines, "total": job.total_amount, "gst": job.gst_amount,
+        "paid": job.amount_paid, "customer": {"name": customer.name, "company": customer.company_name,
+                                              "gstin": customer.gstin, "address": customer.address}})
+    job.invoice_pdf_url = storage.save(documents.invoice_pdf(tenant, customer, job, lines), "invoices", "pdf")
     return job.invoice_pdf_url
 
 
@@ -321,7 +402,8 @@ def invoice_lines(job: Job) -> list[dict]:
                   "quantity": l["quantity"], "taxable": D(l["taxable"]), "percent": D(l["gst_percent"]), "gst": D(l["gst"])}
                  for l in quote.line_items_json]
         if (sum(l["taxable"] + l["gst"] for l in lines) == job.total_amount
-                and sum(l["gst"] for l in lines) == job.gst_amount):
+                and sum(l["gst"] for l in lines) == job.gst_amount
+                and (len(lines) > 1 or lines[0]["quantity"] == job.quantity)):
             return lines
     taxable = job.total_amount - job.gst_amount
     percent = (job.gst_amount * 100 / taxable).quantize(Decimal(1)) if taxable and job.gst_amount else ZERO
@@ -369,6 +451,85 @@ def add_artwork(job: Job, data: bytes, filename: str, *, proof_source: bytes | N
                   f"Hi {customer.name}, please check the proof (v{art.version_number}) for {job.title} and approve it: {url}",
                   template="proof_ready", params=[customer.name, job.title, url])
     return art
+
+
+EDITABLE = {"title": "Job title", "specifications_text": "Notes", "quantity": "Quantity", "due_at": "Delivery",
+            "total_amount": "Total", "hsn_code": "HSN or SAC code"}
+
+
+def edit_job(job: Job, changes: dict, by: str, *, gst_percent=None, reason: str = "") -> None:
+    """Apply checked values and keep what they were. Changing the total keeps the job's GST rate."""
+    charges = tax.charges_gst(whatsapp.current_tenant())  # read first: the row is not valid until the sums below are done
+    log = []
+    old_total, old_gst = job.total_amount, job.gst_amount
+    for field, new in changes.items():
+        old = getattr(job, field)
+        if old == new:
+            continue
+        setattr(job, field, new)
+        log.append({"what": EDITABLE[field], "from": _shown(old), "to": _shown(new)})
+    if job.total_amount < job.amount_paid:
+        raise AppError("Total cannot be less than what is already paid.")
+    if job.total_amount != old_total or gst_percent is not None:
+        if gst_percent is None and not old_total:
+            gst_percent = 18  # the same default as a new job
+        if gst_percent is None:
+            job.gst_amount = pricing.money(job.total_amount * old_gst / old_total)
+        else:
+            job.gst_amount = pricing.gst_from_inclusive(job.total_amount, Decimal(gst_percent) if charges else ZERO)
+        job.balance_due = max(job.total_amount - job.amount_paid, ZERO)
+        recalc(job)
+        retire_links(job)
+    if reason and log:
+        log[-1]["why"] = reason
+    if log:
+        db.add(ChangeLog(job_id=job.id, by_name=by, changes_json=log))
+
+
+def _shown(value) -> str:
+    if isinstance(value, Decimal):
+        return documents.inr(value)
+    if isinstance(value, datetime):
+        return value.astimezone(tax.IST).strftime("%d %b %Y, %I:%M %p")
+    return "" if value is None else str(value)
+
+
+def change_phone(customer: Customer, phone: str, by: str) -> None:
+    """Correct a mistyped number. Two customers cannot share one."""
+    e164 = normalize_phone(phone)
+    if not e164:
+        raise AppError("Enter a valid WhatsApp number, such as 98470 12345.")
+    if e164 == customer.phone_whatsapp:
+        return
+    other = db.scalar(select(Customer).where(Customer.phone_whatsapp == e164))
+    if other:
+        raise AppError(f"This number already belongs to {other.name}. To move one job to them, edit the job.", 409, "PHONE_TAKEN")
+    db.add(ChangeLog(customer_id=customer.id, by_name=by, changes_json=[
+        {"what": "WhatsApp number", "from": customer.phone_whatsapp, "to": e164}]))
+    customer.phone_whatsapp = e164
+
+
+def change_job_customer(job: Job, name: str, phone: str, by: str) -> None:
+    """The number was typed wrong on this job. Fix the customer if this is their only job, else move the job."""
+    e164 = normalize_phone(phone)
+    if not e164:
+        raise AppError("Enter a valid WhatsApp number, such as 98470 12345.")
+    old = find(Customer, job.customer_id, "Customer")
+    if e164 == old.phone_whatsapp:
+        return
+    taken = db.scalar(select(Customer.id).where(Customer.phone_whatsapp == e164))
+    others = db.scalar(select(func.count(Job.id)).where(Job.customer_id == old.id, Job.id != job.id))
+    if not taken and not others:
+        db.add(ChangeLog(job_id=job.id, by_name=by, changes_json=[
+            {"what": "WhatsApp number", "from": old.phone_whatsapp, "to": e164}]))
+        change_phone(old, phone, by)
+        return
+    new = get_or_create_customer(name or old.name, phone)
+    job.customer_id = new.id
+    for row in sorted((old, new), key=lambda c: str(c.id)):  # one lock order, so two moves cannot block each other
+        recount(find(Customer, row.id, "Customer", lock=True))
+    db.add(ChangeLog(job_id=job.id, by_name=by, changes_json=[
+        {"what": "Customer", "from": f"{old.name}, {old.phone_whatsapp}", "to": f"{new.name}, {new.phone_whatsapp}"}]))
 
 
 def proof_url(art: ArtworkVersion) -> str:

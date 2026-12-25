@@ -21,7 +21,13 @@ UNITS = {
 }
 _UNIT = "|".join(UNITS.values())
 DIM = re.compile(rf"(\d+(?:\.\d+)?)\s*({_UNIT})?\s*(?:x|×|\*|by|into|gunam)\s*(\d+(?:\.\d+)?)\s*({_UNIT})?", re.I)
-QTY = re.compile(r"(?<!\d)(\d{1,6})(?!\d)\s*(?:pcs?|pieces?|nos?\.?|numbers?|qty|ennam|ennem|എണ്ണം|copies|(?:\w+ ){0,2}(?:memento|momento|troph|mug|plaque|medal|board|banner|badge|key ?chain|name ?plate))", re.I)
+# 6'6", 6 ft 6 in, and 6'6 when it is followed by "x" or the end of the text
+FEET_INCHES = re.compile(r"(\d+)\s*(?:(?:feet|foot|ft\.?|adi|അടി|['’])\s*(\d{1,2}(?:\.\d+)?)\s*(?:inch(?:es)?|in\b|inchu|ഇഞ്ച്|[\"”]|'')"
+                         r"|['’]\s*(\d{1,2})(?=\s*(?:x|×|\*|by\b|$)))", re.I)
+RANGE = re.compile(r"\d+\s*(?:-|–|to|or)\s*\d+", re.I)
+INCHES = re.compile(r"(\d+(?:\.\d+)?)\s*-?\s*(?:inch|in\b|\"|”|ഇഞ്ച്)", re.I)
+PACKS = re.compile(r"(?<![\d.,-])(\d{1,5})\s*(?:box|pack)(?:es|ets?|s)?\b", re.I)
+QTY = re.compile(r"(?<![\d.-])(\d{1,6})(?!\d)\s*(?:pcs?|pieces?|nos?\.?|numbers?|qty|ennam|ennem|എണ്ണം|copies|(?:\w+ ){0,2}(?:memento|momento|troph|mug|plaque|medal|board|banner|badge|card|key ?chain|name ?plate))", re.I)
 DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6,
         "തിങ്കൾ": 0, "ചൊവ്വ": 1, "ബുധൻ": 2, "വ്യാഴം": 3, "വെള്ളി": 4, "ശനി": 5, "ഞായർ": 6}
 AMOUNT = r"(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(k\b)?"
@@ -37,8 +43,18 @@ def _unit(raw: str | None) -> str | None:
     return next((u for u, p in UNITS.items() if raw and re.fullmatch(p, raw.strip(), re.I)), None)
 
 
+def tidy_numbers(text: str) -> str:
+    """1,000 becomes 1000, and 6'6" or 6 ft 6 in becomes 6.5 ft."""
+    text = re.sub(r"(?<![\d,])\d{1,3}(?:,\d{2})*,\d{3}(?![\d,])", lambda m: m.group(0).replace(",", ""), text)
+
+    def feet(m):
+        value = Decimal(m.group(1)) + Decimal(m.group(2) or m.group(3)) / 12
+        return f"{value.quantize(Decimal('0.001')).normalize():f} ft"
+    return FEET_INCHES.sub(feet, text)
+
+
 def dimensions(text: str) -> dict:
-    m = DIM.search(text)
+    m = DIM.search(tidy_numbers(text))
     if not m:
         return {}
     first, second = _unit(m.group(2)), _unit(m.group(4))
@@ -49,8 +65,38 @@ def dimensions(text: str) -> dict:
 
 
 def quantity(text: str) -> int | None:
-    m = QTY.search(DIM.sub(" ", text))  # "6 x 4 feet flex banner" is a size
+    m = QTY.search(_no_sizes(text))
     return int(m.group(1)) if m and int(m.group(1)) > 0 else None
+
+
+def _no_sizes(text: str) -> str:
+    """"6 x 4 feet flex banner" is a size, and "10-15 mugs" is not a number to price."""
+    return RANGE.sub(" ", DIM.sub(" ", tidy_numbers(text)))
+
+
+def bare_quantity(text: str) -> int | None:
+    """The answer to "How many pieces?" with no unit. Only when there is exactly one whole number."""
+    numbers = re.findall(r"-?\d[\d.,/-]*", _no_sizes(text))
+    if len(numbers) != 1 or not re.fullmatch(r"\d{1,6}\.?", numbers[0]):
+        return None
+    return int(numbers[0].rstrip(".")) or None
+
+
+def packs(text: str) -> int | None:
+    """"2 boxes" when an item is sold by the box."""
+    m = PACKS.search(tidy_numbers(text))
+    return int(m.group(1)) or None if m else None
+
+
+def several(text: str) -> bool:
+    """More than one size, quantity or kind of work in one message. Reading only the first would price half the order."""
+    tidy = tidy_numbers(text)
+    sizes = {re.sub(r"\s+", "", m.group(0).lower()) for m in DIM.finditer(tidy)}
+    rest = _no_sizes(text)
+    counts, inches = {int(q) for q in QTY.findall(rest)}, set(INCHES.findall(rest))
+    kinds = [c for c, p in CATEGORY_WORDS.items() if re.search(p, text, re.I)]
+    return (len(sizes) > 1 or len(counts) > 1 or len(inches) > 1
+            or (len(kinds) > 1 and bool(re.search(r"\band\b|&|\+", text, re.I))))
 
 
 def due_date(text: str, now: datetime | None = None) -> datetime | None:

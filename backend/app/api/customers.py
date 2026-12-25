@@ -1,13 +1,13 @@
 import re
 
-from flask import Blueprint
+from flask import Blueprint, g
 from sqlalchemy import func, select
 
 from ..db import db
 from ..errors import AppError
 from ..models import Customer, Job
 from ..services.gst import state_code
-from ..services.jobs import find
+from ..services.jobs import change_phone, find
 from .common import body, customer_json, ok, roles, text
 from .jobs import serialize
 
@@ -43,7 +43,9 @@ def detail(customer_id):
 @bp.patch("/customers/<customer_id>")
 @roles("counter_staff")
 def update(customer_id):
-    d, c = body(), find(Customer, customer_id, "Customer")
+    d, c = body(), find(Customer, customer_id, "Customer", lock=True)
+    if d.get("phone"):
+        change_phone(c, text(d, "phone", 30), g.user.name)
     c.name = text(d, "name", 160, "Enter a name.")
     c.company_name, c.email, c.gstin = text(d, "company_name", 160), text(d, "email", 200), gstin(d)
     if "address" in d:

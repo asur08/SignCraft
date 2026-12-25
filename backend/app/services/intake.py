@@ -1,6 +1,8 @@
 """WhatsApp sales receptionist: a small state machine over rule-based (optionally LLM-assisted) reading."""
 import re
+import uuid
 from datetime import timedelta
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -8,23 +10,44 @@ from sqlalchemy.dialects.postgresql import insert
 from ..db import current_tenant_id, db
 from ..engines import pricing
 from ..errors import AppError
-from ..models import Notification, Quote, RateCardItem, WhatsAppMessage, WhatsAppSession, utcnow
+from ..models import Customer, Notification, Quote, RateCardItem, WhatsAppMessage, WhatsAppSession, utcnow
 from . import documents, llm, nlp, storage, whatsapp
 from . import gst as tax
 from .jobs import convert_quote, find, get_or_create_customer, next_number
+from .whatsapp import is_phone
 
 MENU = (("flex_signage", "Flex & Signage"), ("trophies_mementos", "Trophies & Mementos"),
         ("uv_gifts", "UV Gifts & Printing"), ("laser_cutting", "Laser Cutting / Custom"))
-RESET = re.compile(r"^\s*(hi|hello|hey|menu|start|restart|namaskaram|നമസ്കാരം|ഹലോ)\W*$", re.I)
+RESTART = re.compile(r"\s*(menu|start|restart|start again)\W*", re.I)
+GREETING = re.compile(r"\s*((hi|hello|hey|namaskaram|നമസ്കാരം|ഹലോ)\W*)+(there|sir|chetta|bro)?\W*", re.I)
 HUMAN = re.compile(r"\b(designer|human|talk to|agent|real person|samsarik\w*)\b|സംസാരി", re.I)
-CONFIRM = re.compile(r"confirm|pay advance|go ahead|ok(?:ay)? proceed|urappichu|ഉറപ്പ", re.I)
-BUTTONS = [{"id": "confirm_order", "title": "Confirm & Pay 50%"}, {"id": "talk_designer", "title": "Talk to Designer"}]
+# An order needs a plain yes: every word is a yes or a courtesy. "Don't confirm", "ok?" and "ok but smaller" go to staff.
+YES = r"yes|yeah|yep|ya|ok|okay|sure|confirm|confirmed|proceed|go ahead|sheri|sari|ശരി|athe|അതെ|urappichu|urappikkam|ഉറപ്പ്|ഉറപ്പിച്ചു"
+POLITE = r"please|pls|plz|sir|madam|chetta|chechi|bro|it|the|my|order|and|pay|advance|50"
+THANKS = re.compile(r"[\s🙏😊.!]*(?:(?:ok(?:ay)? )?(?:thanks?|thank you|thank u|tnx|thx|nandi|നന്ദി)[\s,.!🙏😊]*(?:a lot|so much|very much|sir|madam|chetta|chechi|bro)?[\s.!🙏😊]*|🙏[\s🙏]*)", re.I)
 MAX_MISSES = 2  # answers the bot may fail to understand before a person takes over
 QUESTIONS = {
     "size": "What size do you need? For example: 6 x 4 feet / എത്ര വലിപ്പം വേണം?",
     "quantity": "How many pieces? / എത്ര എണ്ണം വേണം?",
     "deadline": "When do you need it? For example: tomorrow, Saturday 4pm / എപ്പോൾ വേണം?",
+    "phone": "What is your phone number, so our team can reach you? / നിങ്ങളുടെ ഫോൺ നമ്പർ?",
 }
+INSTANT_LIMIT = Decimal(50000)  # a bigger order is always checked by a person first
+QUIET = timedelta(hours=24)  # after this long with nothing unanswered, the bot may take the chat again
+SAME_BURST = timedelta(minutes=10)
+TEAM_WILL_REPLY = "Thank you. Our team will reply here shortly. / ഞങ്ങൾ ഉടൻ മറുപടി തരാം."
+
+
+def is_yes(text: str) -> bool:
+    if "?" in text:
+        return False
+    words = re.sub(r"[\s,.!&%👍👌🙏]+", " ", text.lower()).strip()
+    return bool(re.fullmatch(rf"(?:(?:{YES}|{POLITE})(?: |$))+", words) and re.search(rf"(?:^| )(?:{YES})(?: |$)", words))
+
+
+def quote_buttons(quote) -> list[dict]:
+    """The button names its estimate, so an old button can never confirm a newer price."""
+    return [{"id": f"confirm_order:{quote.id}", "title": "Confirm & Pay 50%"}, {"id": "talk_designer", "title": "Talk to Designer"}]
 
 
 def _items(category: str) -> list[RateCardItem]:
@@ -66,10 +89,11 @@ def _read(text: str, data: dict, awaiting: str) -> dict:
         found |= dims
     elif smart.get("width") and smart.get("height") and smart.get("unit") in pricing.FEET_PER_UNIT:
         found |= {k: str(smart[k]) for k in ("width", "height", "unit")}
-    if qty := nlp.quantity(text):
-        found["quantity"] = qty
-    elif awaiting == "quantity" and (m := re.search(r"\d{1,6}", text)) and int(m.group(0)):
-        found["quantity"] = int(m.group(0))
+    boxes = nlp.packs(text)
+    if qty := boxes or nlp.quantity(text) or (nlp.bare_quantity(text) if awaiting == "quantity" else None):
+        found["quantity"], found["in_packs"] = qty, bool(boxes)
+    if awaiting == "phone" and (number := nlp.phone(text)):
+        found["phone"] = number
     if due := nlp.due_date(text):
         found["deadline"], found["due_at"] = text.strip()[:80], due.isoformat()
     elif awaiting == "deadline":
@@ -99,7 +123,8 @@ def size_options(item) -> list[str]:
     return []
 
 
-def _next_question(data: dict) -> tuple[str, str]:
+def _next_question(data: dict, hidden: bool = False) -> tuple[str, str]:
+    """(what is missing, how to ask). `hidden` customers keep their number private on WhatsApp, so ask for one."""
     if not data.get("category"):
         return "category", ""
     items = _items(data["category"])
@@ -120,12 +145,27 @@ def _next_question(data: dict) -> tuple[str, str]:
             return "size", "Which size?\n" + "\n".join(f"{i}. {o}" for i, o in enumerate(opts, 1))
     for key in ("quantity", "deadline"):
         if not data.get(key):
-            return key, QUESTIONS[key]
+            pack = f" One pack has {item.pack_size}." if key == "quantity" and item.pack_size > 1 else ""
+            return key, QUESTIONS[key] + pack
+    if hidden and not data.get("phone"):
+        return "phone", QUESTIONS["phone"]
     return "", ""
+
+
+def priced_units(item, pieces: int) -> int:
+    """The rate is per pack, customers count in pieces: 200 cards are 2 boxes."""
+    if pieces % item.pack_size:
+        raise AppError(f"{item.name} comes in packs of {item.pack_size}. Enter {item.pack_size}, {item.pack_size * 2} and so on.")
+    return pieces // item.pack_size
 
 
 def spec_from(data: dict, item) -> dict:
     spec = {k: data[k] for k in ("width", "height", "unit", "quantity") if k in data}
+    if "quantity" in spec:
+        if data.get("in_packs") and item.pack_size == 1:
+            raise AppError("The customer asked for boxes, but this item is priced per piece.")
+        if not data.get("in_packs"):
+            spec["quantity"] = priced_units(item, pricing.quantity(spec["quantity"]))
     if item.pricing_type == "tiered_unit":
         spec["size"] = data.get("size")
     if item.pricing_type == "sheet_laser":
@@ -144,64 +184,120 @@ def make_quote(customer, lines: list[dict], source: str) -> Quote:
     return quote
 
 
-def _hot_lead(session, reason: str) -> None:
-    db.add(Notification(kind="hot_lead", title="Hot Custom Lead — Site Visit Required",
-                        body=f"{session.customer_name or session.customer_phone} ({session.customer_phone}): {reason}"))
+def _who(session) -> str:
+    return whatsapp.who(session.customer_phone, session.customer_name, session.contact_phone)
+
+
+def _alert(session, title: str, body: str = "") -> None:
+    session.needs_reply = True
+    db.add(Notification(kind="handover", title=title[:200], body=f"{_who(session)}{': ' + body if body else ''}"[:500]))
+
+
+def _to_staff(session, title: str, reply: str, body: str = "") -> None:
+    _alert(session, title, body)
     session.current_state = "human"
+    whatsapp.send(session.customer_phone, reply)
+
+
+def _wait_for_staff(session, text: str, burst: bool) -> None:
+    """The bot does not know the answer. Say so once, and tell staff about every message that waits."""
+    first = session.current_state != "human"
+    session.current_state = "human"
+    if not (burst and session.needs_reply):  # one alert for a customer who types in short lines
+        _alert(session, "A customer is waiting for your reply", text)
+    session.needs_reply = True
+    if first:
+        whatsapp.send(session.customer_phone, TEAM_WILL_REPLY)
+
+
+def _hot_lead(session, reason: str) -> None:
+    db.add(Notification(kind="hot_lead", title="Hot Custom Lead — Site Visit Required", body=f"{_who(session)}: {reason}"))
+    session.current_state, session.needs_reply = "human", True
     whatsapp.send(session.customer_phone, "This one needs a quick measurement before we can price it. "
                                           "Our team will call you shortly to fix a site visit.")
 
 
 def _hand_over(session) -> None:
-    db.add(Notification(kind="handover", title="Customer wants to talk to a designer",
-                        body=f"{session.customer_name or session.customer_phone} ({session.customer_phone})"))
-    session.current_state = "human"
-    whatsapp.send(session.customer_phone, "Sure, our designer will message you here shortly.")
-
-
-def _to_staff(session, title: str, reply: str) -> None:
-    db.add(Notification(kind="handover", title=title,
-                        body=f"{session.customer_name or session.customer_phone} ({session.customer_phone})"))
-    session.current_state = "human"
-    whatsapp.send(session.customer_phone, reply)
+    _to_staff(session, "Customer wants to talk to a designer", "Sure, our designer will message you here shortly.")
 
 
 def _laser_request(session, item, data: dict) -> None:
     """Cutting time depends on the drawing, so a person prices it. Never send a price without it."""
-    asked = ", ".join(str(v) for v in (item.name, data.get("size"), f"{data['quantity']} pcs", data.get("deadline")) if v)
-    _to_staff(session, f"Price this laser job: {asked}"[:200],
+    asked = ", ".join(str(v) for v in (item.name, data.get("size"), _count(data), data.get("deadline")) if v)
+    _to_staff(session, f"Price this laser job: {asked}",
               "Thank you! The price depends on the cutting time. Please send your drawing or photo here, and our team "
               "will reply with the price.")
 
 
+def _count(data: dict) -> str:
+    return f"{data['quantity']} {'packs' if data.get('in_packs') else 'pcs'}"
+
+
+def _noted(item, data: dict) -> str:
+    size = f"{data['width']} x {data['height']} {data['unit']}" if data.get("width") else data.get("size", "")
+    return "\n".join(v for v in (item.name, size, _count(data), f"Needed: {data['deadline']}") if v)
+
+
 def _send_quote(session, data: dict) -> None:
+    """Everything is known. Items the shop marked for instant prices get one now; for the rest staff check a draft."""
     item = find(RateCardItem, data["item_id"], "Item")
     if item.pricing_type == "sheet_laser":
         _laser_request(session, item, data)
         return
+    if item.pricing_type == "custom_quote":
+        _hot_lead(session, item.name)
+        return
+    noted = _noted(item, data)
+    wait = f"Thank you. This is what I noted:\n{noted}\nOur team will check it and send you the price here."
     try:
         line = pricing.price_line(item, spec_from(data, item), tax.charges_gst(whatsapp.current_tenant()))
     except AppError as exc:
-        db.add(Notification(kind="handover", title="Bot could not price an inquiry",
-                            body=f"{session.customer_phone}: {exc.message}"))
-        session.current_state = "human"
-        whatsapp.send(session.customer_phone, "Let me get our team to price this for you. They will reply here shortly.")
+        _to_staff(session, "Bot could not price an inquiry", wait, exc.message)
         return
-    if line["requires_site_visit"]:
-        _hot_lead(session, item.name)
-        return
-    customer = get_or_create_customer(session.customer_name, session.customer_phone)
+    hidden = not is_phone(session.customer_phone)
+    customer = get_or_create_customer(session.customer_name, data["phone"] if hidden else session.customer_phone)
     quote = make_quote(customer, [{**line, "due_at": data.get("due_at")}], "whatsapp_bot")
+    session.collected_data_json = {**data, "quote_id": str(quote.id)}
+    if hidden or not item.instant_price or quote.total_amount > INSTANT_LIMIT:
+        _to_staff(session, f"Check and send a price: {documents.inr(quote.total_amount)}", wait, noted.replace("\n", ", "))
+        return
     quote.status = "sent"
     session.current_state = "quoted"
-    session.collected_data_json = {**data, "quote_id": str(quote.id)}
     whatsapp.send(session.customer_phone, f"Estimate {quote.quote_number}\n{line['name']}\n{line['detail']}\n"
-                  f"Total {documents.inr(quote.total_amount)}{documents.gst_words(quote)}.", buttons=BUTTONS,
+                  f"Total {documents.inr(quote.total_amount)}{documents.gst_words(quote)}.", buttons=quote_buttons(quote),
                   document=quote.pdf_url, filename=f"{quote.quote_number}.pdf")
 
 
-def _confirm(session) -> None:
-    quote = find(Quote, session.collected_data_json.get("quote_id"), "Quote")
+def send_estimate(quote, customer) -> None:
+    """Staff send a price. It goes to the chat it was asked in, and "yes" there confirms this estimate."""
+    session = db.scalar(select(WhatsAppSession).where(
+        WhatsAppSession.collected_data_json["quote_id"].astext == str(quote.id)).with_for_update())
+    if session is None:
+        session = _session(customer.phone_whatsapp, customer.name)
+    quote.status = "sent"
+    session.current_state, session.needs_reply, session.last_staff_at = "quoted", False, utcnow()
+    session.collected_data_json = {**session.collected_data_json, "quote_id": str(quote.id)}
+    whatsapp.send(session.customer_phone, f"Hi {customer.name}, your estimate {quote.quote_number} is "
+                  f"{documents.inr(quote.total_amount)}{documents.gst_words(quote)}.", document=quote.pdf_url,
+                  buttons=quote_buttons(quote), filename=f"{quote.quote_number}.pdf", template="estimate_ready",
+                  params=[customer.name, quote.quote_number, documents.inr(quote.total_amount)])
+
+
+def _uuid(value) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
+def _confirm(session, quote_id: str, text: str) -> None:
+    current = session.collected_data_json.get("quote_id")
+    quote = db.scalar(select(Quote).where(Quote.id == _uuid(quote_id or current)))
+    mine = quote is not None and (str(quote.id) == current or find(
+        Customer, quote.customer_id, "Customer").phone_whatsapp == session.customer_phone)
+    if not mine or quote.status not in ("sent", "converted"):
+        _wait_for_staff(session, text, False)
+        return
     if quote.status == "converted":
         whatsapp.send(session.customer_phone, "Your order is already confirmed. We will message you here with updates.")
         return
@@ -213,15 +309,16 @@ def _confirm(session) -> None:
                         body=f"{job.title}, {documents.inr(job.total_amount)}"))
 
 
+WITH_PEOPLE = ("human", "quoted", "ordered")  # past the bot's questions: anything unclear goes to staff
 FILE_THANKS = "Thank you, we have your file."
 
 
-def _file_received(session, kind: str) -> None:
+def _file_received(session, kind: str, burst: bool) -> None:
     """A photo or file with no words. Staff see it in the chat; the bot goes on with its question."""
-    who = f"{session.customer_name or session.customer_phone} ({session.customer_phone})"
-    db.add(Notification(kind="customer_file", title=f"{whatsapp.media_name(kind)} from a customer", body=who))
-    if session.current_state == "human":
+    if session.current_state in WITH_PEOPLE:
+        _wait_for_staff(session, whatsapp.media_name(kind), burst)
         return
+    db.add(Notification(kind="customer_file", title=f"{whatsapp.media_name(kind)} from a customer", body=_who(session)))
     if kind in ("audio", "video"):  # the bot cannot listen
         _to_staff(session, "A customer sent a voice note or video", "Thank you! Our team will listen and reply here shortly.")
         return
@@ -232,49 +329,89 @@ def _file_received(session, kind: str) -> None:
         return  # one answer for a whole album
     question = ""
     if session.current_state.startswith("collect:"):
-        question = _next_question(dict(session.collected_data_json))[1]
+        question = _next_question(dict(session.collected_data_json), not is_phone(session.customer_phone))[1]
     whatsapp.send(session.customer_phone, f"{FILE_THANKS} {question or 'Tell us what you need, or reply MENU to see the choices.'}")
 
 
-def handle_message(phone: str, text: str, *, name: str = "", button_id: str = "", media: str = "") -> WhatsAppSession:
-    """Process one inbound message. The caller has already logged and de-duplicated it."""
-    db.execute(insert(WhatsAppSession).values(tenant_id=current_tenant_id(), customer_phone=phone,
+def _session(address: str, name: str = "") -> WhatsAppSession:
+    """The locked chat for this address, made if it is new."""
+    db.execute(insert(WhatsAppSession).values(tenant_id=current_tenant_id(), customer_phone=address,
                                               customer_name=name[:160]).on_conflict_do_nothing())
-    session = db.scalar(select(WhatsAppSession).where(WhatsAppSession.customer_phone == phone).with_for_update())
-    session.last_message_at = utcnow()
+    return db.scalar(select(WhatsAppSession).where(WhatsAppSession.customer_phone == address).with_for_update())
+
+
+def _start(session, text: str = "") -> None:
+    session.current_state, session.collected_data_json = "collect:category", {}
+    if text:
+        _collect(session, text)
+    else:
+        _menu(session.customer_phone)
+
+
+def handle_message(phone: str, text: str, *, name: str = "", button_id: str = "", media: str = "") -> WhatsAppSession:
+    """Process one inbound message. The caller has already logged and de-duplicated it.
+
+    The bot asks its questions only at the start of a chat. Once there is a price, an order or a person in the chat,
+    it acts on a clear yes and passes everything else to staff.
+    """
+    session, now = _session(phone, name), utcnow()
+    quiet = now - max(session.last_message_at, session.last_staff_at or session.last_message_at)
+    burst = now - session.last_message_at < SAME_BURST
+    session.last_message_at = now
     session.customer_name = session.customer_name or name[:160]
     state = session.current_state
+    action, _, quote_id = button_id.partition(":")
+    may_return = state in WITH_PEOPLE and quiet > QUIET and not session.needs_reply
 
     if media and not text:
-        _file_received(session, media)
-    elif button_id == "talk_designer" or (not button_id and HUMAN.search(text)):
-        _hand_over(session)
-    elif state == "quoted" and (button_id == "confirm_order" or (not button_id and CONFIRM.search(text))):
-        _confirm(session)
-    elif button_id == "confirm_order" and session.collected_data_json.get("quote_id"):
-        _confirm(session)
-    elif RESET.match(text):
-        session.current_state, session.collected_data_json = "collect:category", {}
-        _menu(phone)
-    elif state == "human":
-        pass  # staff own the chat until the customer sends "menu"
-    else:
-        fresh = state in ("menu", "quoted", "ordered")
-        before = {} if fresh else {k: v for k, v in session.collected_data_json.items() if k != "misses"}
-        asked = "" if fresh else state.partition(":")[2]
-        data = _read(text, before, asked)
-        awaiting, question = _next_question(data)
-        misses = session.collected_data_json.get("misses", 0) + 1 if awaiting and awaiting == asked and data == before else 0
-        session.collected_data_json = {**data, "misses": misses}
-        if misses >= MAX_MISSES:
-            _to_staff(session, "The bot could not understand a customer",
-                      "Sorry, I did not understand that. Our team will reply here shortly.")
-        elif awaiting == "category":
-            session.current_state = "collect:category"
-            _menu(phone)
-        elif awaiting:
-            session.current_state = f"collect:{awaiting}"
-            whatsapp.send(phone, question)
+        _file_received(session, media, burst)
+    elif action == "confirm_order":
+        _confirm(session, quote_id, text)
+    elif action == "talk_designer" or HUMAN.search(text):
+        if state == "human":
+            _wait_for_staff(session, text, burst)
         else:
-            _send_quote(session, data)
+            _hand_over(session)
+    elif state == "quoted" and is_yes(text):
+        _confirm(session, "", text)
+    elif RESTART.fullmatch(text):
+        _start(session)
+    elif may_return and GREETING.fullmatch(text):
+        _start(session)
+    elif may_return and nlp.detect_category(text):
+        _start(session, text)
+    elif state in WITH_PEOPLE:
+        if not THANKS.fullmatch(text):
+            _wait_for_staff(session, text, burst)
+    elif GREETING.fullmatch(text):
+        _start(session)
+    else:
+        _collect(session, text)
     return session
+
+
+def _collect(session, text: str) -> None:
+    """One more answer on the way to an estimate."""
+    if nlp.several(text):
+        _to_staff(session, "A customer wants more than one thing", TEAM_WILL_REPLY, text)
+        return
+    asked = session.current_state.partition(":")[2]
+    asked = "" if asked == "category" else asked
+    before = {k: v for k, v in session.collected_data_json.items() if k != "misses"} if session.current_state != "menu" else {}
+    data = _read(text, before, asked)
+    awaiting, question = _next_question(data, not is_phone(session.customer_phone))
+    stuck = awaiting and awaiting == session.current_state.partition(":")[2] and data == before
+    misses = session.collected_data_json.get("misses", 0) + 1 if stuck else 0
+    session.collected_data_json = {**data, "misses": misses}
+    session.contact_phone = data.get("phone") or session.contact_phone
+    if misses >= MAX_MISSES:
+        _to_staff(session, "The bot could not understand a customer",
+                  "Sorry, I did not understand that. Our team will reply here shortly.", text)
+    elif awaiting == "category":
+        session.current_state = "collect:category"
+        _menu(session.customer_phone)
+    elif awaiting:
+        session.current_state = f"collect:{awaiting}"
+        whatsapp.send(session.customer_phone, question)
+    else:
+        _send_quote(session, data)

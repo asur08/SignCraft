@@ -18,8 +18,8 @@ bp = Blueprint("sandbox", __name__)
 @bp.post("/whatsapp")
 def message():
     d = body()
-    done = ingest(text(d, "phone", 30, "Enter a phone number."), text(d, "text", 4000, "Type a message."),
-                  text(d, "name", 160), f"sandbox-{uuid.uuid4()}", text(d, "button_id", 40))
+    done = ingest(text(d, "phone", 160, "Enter a phone number."), text(d, "text", 4000, "Type a message."),
+                  text(d, "name", 160), f"sandbox-{uuid.uuid4()}", text(d, "button_id", 80))
     if not done:
         raise AppError("Enter a valid phone number.")
     return ok()

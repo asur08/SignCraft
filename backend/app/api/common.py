@@ -94,14 +94,21 @@ def job_json(j, customer, art=None):
     return {"id": str(j.id), "number": j.job_number, "title": j.title, "category": j.category, "machine": j.machine_tag,
             "specs": j.specifications_text, "quantity": j.quantity, "status": j.status, "due_at": iso(j.due_at),
             "total": j.total_amount, "paid": j.amount_paid, "balance": j.balance_due, "payment_status": j.payment_status,
-            "on_credit": j.on_credit, "invoice_number": j.invoice_number, "invoice": file_url(j.invoice_pdf_url),
+            "gst": j.gst_amount, "hsn_code": j.hsn_code,
+            "on_credit": j.on_credit, "invoiced_at": iso(j.invoiced_at), "invoice_number": j.invoice_number, "invoice": file_url(j.invoice_pdf_url),
             "customer": customer_json(customer), "artwork": artwork_json(art) if art else None}
 
 
 def payment_json(p):
     ours = p.link_url.endswith(f"/pay/{p.razorpay_payment_link_id}")  # our own page: follow the current address
     return {"id": str(p.id), "amount": p.amount, "type": p.payment_type, "mode": p.payment_mode, "status": p.status,
-            "link_id": p.razorpay_payment_link_id, "link": f"{base_url()}/pay/{p.razorpay_payment_link_id}" if ours else p.link_url, "paid_at": iso(p.paid_at)}
+            "link_id": p.razorpay_payment_link_id, "link": f"{base_url()}/pay/{p.razorpay_payment_link_id}" if ours else p.link_url,
+            "paid_at": iso(p.paid_at), "note": p.note, "by": p.recorded_by, "receipt": file_url(p.receipt_pdf_url),
+            "voided_at": iso(p.voided_at), "voided_by": p.voided_by, "void_reason": p.void_reason}
+
+
+def change_json(c):
+    return {"at": iso(c.created_at), "by": c.by_name, "changes": c.changes_json}
 
 
 def quote_json(q, customer):
