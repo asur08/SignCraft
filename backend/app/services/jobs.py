@@ -343,7 +343,7 @@ def latest_artwork(job_id) -> ArtworkVersion | None:
                      .order_by(ArtworkVersion.version_number.desc()).limit(1))
 
 
-def move_job(job: Job, status: str, *, machine=None, settlement: dict | None = None) -> Job:
+def move_job(job: Job, status: str, *, machine=None, settlement: dict | None = None, notify: bool = True) -> Job:
     if status not in JOB_STATUSES:
         raise AppError("Unknown stage")
     if job.status == "delivered" and status != "delivered":
@@ -370,22 +370,27 @@ def move_job(job: Job, status: str, *, machine=None, settlement: dict | None = N
         retire_links(job)
         if job.amount_paid > 0:
             _refund_due(job, job.amount_paid, "The job was cancelled after the customer paid")
-    if status == "ready_pickup":
+    if status == "ready_pickup" and notify and not job.ready_sent_at:  # moving back and forth sends it once
         _announce_ready(job)
+        job.ready_sent_at = utcnow()
     return job
 
 
-def _announce_ready(job: Job) -> None:
+def ready_message(job: Job, link: str = "") -> str:
     tenant = whatsapp.current_tenant()
     customer = find(Customer, job.customer_id, "Customer")
     lines = [f"Hi {customer.name}, your order {job.job_number} ({job.title}) is ready for pickup at {tenant.name}."]
     lines += [f"Map: {tenant.google_maps_url}"] if tenant.google_maps_url else []
     lines += [f"Hours: {tenant.shop_hours}"] if tenant.shop_hours else []
-    link = ""
     if job.balance_due > 0:
-        link = payment_link(job, job.balance_due, "balance").link_url
-        lines.append(f"Balance due: {documents.inr(job.balance_due)}. Pay by UPI: {link}")
-    whatsapp.send(customer.phone_whatsapp, "\n".join(lines), template="order_ready",
+        lines.append(f"Balance due: {documents.inr(job.balance_due)}. Pay by UPI: {link or '(payment link)'}")
+    return "\n".join(lines)
+
+
+def _announce_ready(job: Job) -> None:
+    customer = find(Customer, job.customer_id, "Customer")
+    link = payment_link(job, job.balance_due, "balance").link_url if job.balance_due > 0 else ""
+    whatsapp.send(customer.phone_whatsapp, ready_message(job, link), template="order_ready",
                   params=[customer.name, job.job_number, documents.inr(job.balance_due), link or "Paid in full"])
 
 

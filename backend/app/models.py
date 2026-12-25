@@ -193,6 +193,7 @@ class Job(TenantScoped, Base):
     files_json: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")  # kept files that are not proofs
     request_key: Mapped[str | None] = mapped_column(String(64))  # one per "New job" form, so a retry cannot save it twice
     assigned_to_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    ready_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # the pickup message goes once
     __table_args__ = (
         own_key(), UniqueConstraint("tenant_id", "job_number"), UniqueConstraint("tenant_id", "invoice_number"),
         UniqueConstraint("tenant_id", "request_key"),
@@ -222,6 +223,9 @@ class ArtworkVersion(TenantScoped, Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approved_ip: Mapped[str] = mapped_column(String(64), default="")
     approved_user_agent: Mapped[str] = mapped_column(String(400), default="")
+    # Filled when staff record a yes given by phone or across the counter, not on the client's own page.
+    approved_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    approved_note: Mapped[str] = mapped_column(String(400), default="", server_default="")
     client_feedback: Mapped[str] = mapped_column(Text, default="")
     feedback_attachment_url: Mapped[str] = mapped_column(String(500), default="")
     __table_args__ = (

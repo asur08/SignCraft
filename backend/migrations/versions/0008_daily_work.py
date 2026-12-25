@@ -13,6 +13,9 @@ COLUMNS = [
     ("tenants", sa.Column("credit_fy", sa.String(7), server_default="", nullable=False)),
     ("rate_card_items", sa.Column("aliases", sa.String(300), server_default="", nullable=False)),
     ("tenants", sa.Column("whatsapp_business_id", sa.String(60), server_default="", nullable=False)),
+    ("jobs", sa.Column("ready_sent_at", sa.DateTime(timezone=True))),
+    ("artwork_versions", sa.Column("approved_by", sa.String(120), server_default="", nullable=False)),
+    ("artwork_versions", sa.Column("approved_note", sa.String(400), server_default="", nullable=False)),
 ]
 
 

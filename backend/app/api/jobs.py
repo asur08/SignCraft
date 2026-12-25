@@ -1,11 +1,13 @@
+import re
+
 from flask import Blueprint, Response, g, request
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from ..db import db
 from ..engines import pricing
 from ..errors import AppError
-from ..models import ArtworkVersion, ChangeLog, Customer, Job, Notification, Payment, User, utcnow
+from ..models import ArtworkVersion, ChangeLog, Customer, Job, Notification, Payment, ProofAuditEvent, User, utcnow
 from ..services import jobs as svc
 from ..services import nlp, storage
 from ..services.gst import hsn_code
@@ -26,8 +28,21 @@ def serialize(jobs: list[Job]) -> list[dict]:
     return [job_json(j, customers[j.customer_id], arts.get(j.id)) for j in jobs]
 
 
+def _search(words: str) -> list[Job]:
+    """Name, phone, job number or title, delivered and cancelled jobs included."""
+    like = "%" + words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    matches = [Job.title.ilike(like), Job.job_number.ilike(like), Customer.name.ilike(like), Customer.company_name.ilike(like)]
+    digits = re.sub(r"\D", "", words)
+    if len(digits) >= 4:
+        matches.append(Customer.phone_whatsapp.like(f"%{digits}%"))
+    return list(db.scalars(select(Job).join(Customer, Customer.id == Job.customer_id).where(or_(*matches))
+                           .order_by(Job.created_at.desc()).limit(30)))
+
+
 @bp.get("/jobs")
 def list_jobs():
+    if words := request.args.get("search", "").strip()[:80]:
+        return ok(serialize(_search(words)))
     q = select(Job).where(Job.status != "cancelled")
     if request.args.get("owed") == "1":  # goods are out, money is not in
         q = q.where(Job.status == "delivered", Job.balance_due > 0)
@@ -132,7 +147,8 @@ def move(job_id):
     settlement = d.get("settlement") if isinstance(d.get("settlement"), dict) else None
     if (d.get("status") in ("delivered", "cancelled")) or settlement:
         _require_counter()
-    svc.move_job(job, d.get("status"), machine=d.get("machine"), settlement=settlement)
+    svc.move_job(job, d.get("status"), machine=d.get("machine"), settlement=settlement,
+                 notify=d.get("notify") is not False)
     db.commit()
     return ok(serialize([job])[0])
 
@@ -140,6 +156,39 @@ def move(job_id):
 @roles("counter_staff")
 def _require_counter():
     """Only counter staff and the owner may take money or close a job."""
+
+
+@bp.get("/jobs/<job_id>/ready-message")
+def ready_preview(job_id):
+    """What "Ready" will send, so staff see it before it goes."""
+    job = svc.find(Job, job_id, "Job")
+    return ok({"send": not job.ready_sent_at, "text": svc.ready_message(job)})
+
+
+@bp.post("/jobs/<job_id>/artwork/approve")
+@roles("designer", "counter_staff")
+def approve_by_staff(job_id):
+    """The customer said yes on the phone or at the counter. Kept apart from a yes given on their own page."""
+    d, job = body(), svc.find(Job, job_id, "Job", lock=True)
+    how = {"phone": "By phone", "in_person": "In person"}.get(d.get("how"))
+    if not how:
+        raise AppError("Say how the customer approved: by phone or in person.")
+    if job.status in ("delivered", "cancelled"):
+        raise AppError("This job is closed.", 409, "JOB_CLOSED")
+    art = svc.latest_artwork(job.id)
+    if art is None:
+        raise AppError("There is no proof to approve.", 409, "NO_PROOF")
+    if art.approval_status != "pending":
+        raise AppError("Only a proof that is waiting for the customer can be marked approved.", 409, "NOT_PENDING")
+    note = text(d, "note", 300)
+    art.approval_status, art.approved_at, art.approved_by = "approved", utcnow(), g.user.name
+    art.approved_note = f"{how}. {note}" if note else how
+    db.add(ProofAuditEvent(artwork_version_id=art.id, action="approved_by_staff", client_ip=request.remote_addr or "",
+                           user_agent=(request.user_agent.string or "")[:400], artwork_version_hash=art.artwork_hash,
+                           note=f"{g.user.name}: {art.approved_note}"))
+    svc.move_job(job, "approved_production")
+    db.commit()
+    return ok(serialize([job])[0])
 
 
 @bp.post("/jobs/<job_id>/payments")

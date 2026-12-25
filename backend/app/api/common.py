@@ -87,6 +87,7 @@ def artwork_json(a):
             "pages": len(a.proof_pages_json), "thumb": file_url(a.proof_pages_json[0]) if a.proof_pages_json else "",
             "source": file_url(a.source_file_url), "print_pdf": file_url(a.print_ready_pdf_url),
             "print_svg": file_url(a.print_ready_svg_url), "approved_at": iso(a.approved_at),
+            "approved_by": a.approved_by, "approved_note": a.approved_note,
             "feedback": a.client_feedback, "attachment": file_url(a.feedback_attachment_url), "hash": a.artwork_hash}
 
 
@@ -94,7 +95,7 @@ def job_json(j, customer, art=None):
     return {"id": str(j.id), "number": j.job_number, "title": j.title, "category": j.category, "machine": j.machine_tag,
             "specs": j.specifications_text, "quantity": j.quantity, "status": j.status, "due_at": iso(j.due_at),
             "total": j.total_amount, "paid": j.amount_paid, "balance": j.balance_due, "payment_status": j.payment_status,
-            "gst": j.gst_amount, "hsn_code": j.hsn_code,
+            "gst": j.gst_amount, "hsn_code": j.hsn_code, "ready_sent_at": iso(j.ready_sent_at),
             "cancelled_bills": [{"number": b["number"], "pdf": file_url(b["pdf"]), "credit_number": b["credit_number"],
                                  "credit_pdf": file_url(b["credit_pdf"]), "reason": b["reason"]} for b in j.cancelled_bills_json],
             "files": [{"name": f["name"], "url": file_url(f["key"]), "at": f["at"], "by": f["by"]} for f in j.files_json],

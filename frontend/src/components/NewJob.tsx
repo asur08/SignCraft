@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Mic, Wand2 } from 'lucide-react'
 import { api, CATEGORIES, GST_RATES, localInput, MACHINES, MODES, newKey } from '../lib/api'
 import { Dialog, Field, formObject, Select, useAction, useToast } from './ui'
@@ -7,8 +7,12 @@ import { useMe } from './Shell'
 const BLANK = { customer_name: '', phone: '', title: '', category: '', quantity: '1', specifications: '', total_amount: '', advance_paid: '', payment_mode: '', due_at: '' }
 
 export default function NewJob({ onClose }: { onClose: () => void }) {
-  const [v, setV] = useState(BLANK), [paste, setPaste] = useState(''), [listening, setListening] = useState(false), [key] = useState(newKey)
-  const { run, busy } = useAction(), toast = useToast(), rec = useRef<any>(null), gst = useMe().tenant.charges_gst
+  const me = useMe(), gst = me.tenant.charges_gst, saved = `newjob:${me.user.email}`
+  // What was typed stays on this device until the job is saved, so a closed box loses nothing.
+  const [draft] = useState(() => { try { return JSON.parse(localStorage.getItem(saved) ?? 'null') as typeof BLANK | null } catch { return null } })
+  const [v, setV] = useState(draft ?? BLANK), [paste, setPaste] = useState(''), [listening, setListening] = useState(false), [key] = useState(newKey)
+  const { run, busy } = useAction(), toast = useToast(), rec = useRef<any>(null)
+  useEffect(() => { const filled = Object.entries(v).some(([k, x]) => x !== BLANK[k as keyof typeof BLANK]); filled ? localStorage.setItem(saved, JSON.stringify(v)) : localStorage.removeItem(saved) }, [v, saved])
   const on = (k: keyof typeof BLANK) => ({ name: k, value: v[k], onChange: (e: any) => setV({ ...v, [k]: e.target.value }) })
   const fill = async () => {
     const r = await run(() => api('/jobs/smart-paste', { json: { text: paste } }))
@@ -32,9 +36,10 @@ export default function NewJob({ onClose }: { onClose: () => void }) {
     e.preventDefault()
     const d = formObject(e.currentTarget)
     const job = await run(() => api('/jobs', { json: { ...d, request_key: key, due_at: d.due_at ? new Date(d.due_at).toISOString() : null } }), 'Job card created')
-    if (job) onClose()
+    if (job) { localStorage.removeItem(saved); onClose() }
   }
   return <Dialog title="New job" onClose={onClose}>
+    {draft && <p className="mb-4 flex flex-wrap items-center justify-between gap-2">We kept what you typed last time.<button className="btn" onClick={() => setV(BLANK)}>Start empty</button></p>}
     <div className="mb-6 rounded-lg bg-accent-tint p-4">
       <Field label="Paste a WhatsApp message, or say the order"><textarea className="field" rows={4} value={paste} onChange={e => setPaste(e.target.value)}
         placeholder="Rotary Club Cochin, 25 wooden mementos 8 inch, total 8500, advance 3000 gpay, delivery Saturday 4pm" /></Field>

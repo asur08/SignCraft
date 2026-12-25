@@ -39,9 +39,9 @@ export function useAction() {
 }
 
 export function Dialog({ title, onClose, children, side }: { title: string; onClose: () => void; children: ReactNode; side?: boolean }) {
-  const ref = useRef<HTMLDialogElement>(null)
+  const ref = useRef<HTMLDialogElement>(null), typed = useRef(false)
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal() }, [])
-  return <dialog ref={ref} onClose={onClose} onMouseDown={e => e.target === ref.current && ref.current?.close()} aria-label={title} className={`sheet ${side ? 'sheet-side' : ''}`}>
+  return <dialog ref={ref} onClose={onClose} onInput={() => { typed.current = true }} onMouseDown={e => e.target === ref.current && !typed.current && ref.current?.close()} aria-label={title} className={`sheet ${side ? 'sheet-side' : ''}`}>
     <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-rule py-2 pr-3 pl-5">
       <h2>{title}</h2>
       <button className="btn btn-icon" aria-label="Close" onClick={() => ref.current?.close()}><X size={20} /></button>

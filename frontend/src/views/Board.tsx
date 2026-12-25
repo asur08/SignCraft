@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
-import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, rectIntersection, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, pointerWithin, rectIntersection, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
 import { BadgeCheck, Clock, Hourglass, Link2, PackageCheck, Plus, RotateCcw } from 'lucide-react'
 import { api, inr, MACHINES, STAGES, when, type Job } from '../lib/api'
 import { State, useToast } from '../components/ui'
@@ -9,6 +9,7 @@ import { useMe } from '../components/Shell'
 import JobDrawer from '../components/JobDrawer'
 import NewJob from '../components/NewJob'
 import DeliverDialog from '../components/DeliverDialog'
+import ReadyDialog from '../components/ReadyDialog'
 import { EnquiryStrip, ShareOrderForm } from '../components/Enquiries'
 
 const FOUR_HOURS = 4 * 3600_000
@@ -24,29 +25,34 @@ const collide: CollisionDetection = args => {
 
 export default function Board() {
   const q = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/jobs'), refetchInterval: 10000 })
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useSearchParams(), location = useLocation(), navigate = useNavigate()
+  const [readying, setReadying] = useState<Job | null>(null), [tab, setTab] = useState<string>(STAGES[0].id), [words, setWords] = useState('')
   const owed = useQuery({ queryKey: ['jobs', 'owed'], queryFn: () => api<Job[]>('/jobs?owed=1'), enabled: params.get('only') === 'unpaid' })
-  const [adding, setAdding] = useState(false), [sharing, setSharing] = useState(false), [dragging, setDragging] = useState<Job | null>(null), [delivering, setDelivering] = useState<Job | null>(null)
-  const toast = useToast(), qc = useQueryClient(), me = useMe(), manual = me.tenant.whatsapp_manual
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  const adding = params.has('new'), [sharing, setSharing] = useState(false), [dragging, setDragging] = useState<Job | null>(null), [delivering, setDelivering] = useState<Job | null>(null)
+  const toast = useToast(), qc = useQueryClient(), me = useMe()
+  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }), useSensor(KeyboardSensor))
   const machine = params.get('machine') ?? '', only = params.get('only') ?? '', open = params.get('job')
   const set = (k: string, v: string) => setParams(p => { const n = new URLSearchParams(p); v ? n.set(k, v) : n.delete(k); return n }, { replace: true })
+
+  // A box opened here is a step in history, so the phone's Back button closes it and stays on the board.
+  const openBox = (k: string, v: string) => setParams(p => { const n = new URLSearchParams(p); n.set(k, v); return n }, { state: { box: true } })
+  const closeBox = (k: string) => location.state?.box ? navigate(-1) : set(k, '')
 
   const endOfDay = new Date().setHours(23, 59, 59)
   const jobs = (q.data ?? []).filter(j => (!machine || j.machine === machine)
     && (only !== 'due' || (j.due_at && +new Date(j.due_at) <= endOfDay)) && (only !== 'unpaid' || Number(j.balance) > 0))
 
   const drop = async (e: DragEndEvent) => {
-    const job = e.active.data.current?.job as Job, to = e.over?.id as string | undefined
+    const job = e.active.data.current?.job as Job, to = (e.over?.id as string | undefined)?.replace('tab-', '')
     setDragging(null)
     if (!to || to === job.status) return
     if (to === 'delivered') return setDelivering(job)
+    if (to === 'ready_pickup' && !job.ready_sent_at) return setReadying(job)
     const before = qc.getQueryData<Job[]>(['jobs'])
     qc.setQueryData<Job[]>(['jobs'], l => l?.map(j => j.id === job.id ? { ...j, status: to } : j))
     try {
       await api(`/jobs/${job.id}/move`, { json: { status: to } })
-      if (to === 'ready_pickup') toast(manual ? 'Send the pickup message from the bar at the top' : Number(job.balance) > 0 ? `WhatsApp sent with a UPI link for ${inr(job.balance)}` : 'WhatsApp pickup message sent')
     } catch (err) { qc.setQueryData(['jobs'], before); toast((err as Error).message, true) }
     qc.invalidateQueries()
   }
@@ -58,25 +64,25 @@ export default function Board() {
       <select className="field w-auto max-md:order-1 max-md:flex-1" aria-label="Machine" value={machine} onChange={e => set('machine', e.target.value)}>
         <option value="">All machines</option>{Object.entries(MACHINES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
       <button className="btn max-md:px-3" onClick={() => setSharing(true)}><Link2 size={18} /><span className="max-md:sr-only">Order form link</span></button>
-      <button className="btn btn-main" onClick={() => setAdding(true)}><Plus size={18} />New job</button>
+      <input type="search" className="field max-md:order-2 md:w-52" aria-label="Search jobs" placeholder="Name, phone or job no." value={words} onChange={e => setWords(e.target.value)} />
+      <button className="btn btn-main" onClick={() => openBox('new', '1')}><Plus size={18} />New job</button>
     </header>
     {me.user.role === 'owner' && <Setup onShare={() => setSharing(true)} />}
     <EnquiryStrip />
-    {only === 'unpaid' && <Owed jobs={(owed.data ?? []).filter(j => !machine || j.machine === machine)} onOpen={id => set('job', id)} />}
-    <State q={q}>
+    {only === 'unpaid' && <Owed jobs={(owed.data ?? []).filter(j => !machine || j.machine === machine)} onOpen={id => openBox('job', id)} />}
+    {words.trim().length >= 2 ? <Found words={words.trim()} onOpen={id => openBox('job', id)} /> : <State q={q}>
       <DndContext sensors={sensors} collisionDetection={collide} onDragStart={e => setDragging(e.active.data.current?.job)} onDragCancel={() => setDragging(null)} onDragEnd={drop}>
-        <nav aria-label="Jump to a stage" className="sticky top-0 z-10 -mx-4 mb-1 grid grid-cols-5 gap-1 bg-bench px-4 py-2 md:hidden">{STAGES.map(s => <button key={s.id} data-stage={s.id} aria-label={`${s.label}, ${jobs.filter(j => j.status === s.id).length} jobs`}
-          className="plate grid min-h-12 content-center rounded-md text-center text-xs leading-tight font-semibold" onClick={() => document.getElementById(`stage-${s.id}`)?.scrollIntoView({ block: 'nearest', inline: 'start' })}>
-          <span className="text-lg leading-none font-bold tabular-nums">{jobs.filter(j => j.status === s.id).length}</span>{SHORT[s.id]}</button>)}</nav>
-        <div className="grid flex-1 snap-x auto-cols-[minmax(11rem,1fr)] grid-flow-col gap-3 overflow-x-auto max-md:-mx-4 max-md:auto-cols-[86vw] max-md:scroll-px-4 max-md:px-4">
-          {STAGES.map(s => <Column key={s.id} stage={s} jobs={jobs.filter(j => j.status === s.id)} onOpen={id => set('job', id)} />)}
+        <nav aria-label="Stages" className="sticky top-0 z-10 -mx-4 mb-1 grid grid-cols-5 gap-1 bg-bench px-4 py-2 md:hidden">{STAGES.map(s => <Tab key={s.id} stage={s} on={tab === s.id} count={jobs.filter(j => j.status === s.id).length} onPick={() => setTab(s.id)} />)}</nav>
+        <div className="grid flex-1 gap-3 md:auto-cols-[minmax(11rem,1fr)] md:grid-flow-col md:overflow-x-auto">
+          {STAGES.map(s => <Column key={s.id} stage={s} shown={tab === s.id} jobs={jobs.filter(j => j.status === s.id)} onOpen={id => openBox('job', id)} />)}
         </div>
         <DeliveredZone active={!!dragging} />
         <DragOverlay dropAnimation={null}>{dragging && <Card job={dragging} lifted />}</DragOverlay>
       </DndContext>
-    </State>
-    {open && <JobDrawer id={open} onClose={() => set('job', '')} onDeliver={setDelivering} />}
-    {adding && <NewJob onClose={() => setAdding(false)} />}
+    </State>}
+    {open && <JobDrawer id={open} onClose={() => closeBox('job')} onDeliver={j => { set('job', ''); setDelivering(j) }} />}
+    {adding && <NewJob onClose={() => closeBox('new')} />}
+    {readying && <ReadyDialog job={readying} onClose={() => setReadying(null)} />}
     {sharing && <ShareOrderForm onClose={() => setSharing(false)} />}
     {delivering && <DeliverDialog job={delivering} onClose={() => setDelivering(null)} />}
   </div>
@@ -91,12 +97,29 @@ function Owed({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) => void }) {
       <span className="text-lg font-bold text-stop tabular-nums">{inr(j.balance)}</span><button className="btn" aria-label={`Receive payment for ${j.number}`} onClick={() => onOpen(j.id)}>Receive payment</button></li>)}</ul></section>
 }
 
-function Column({ stage, jobs, onOpen }: { stage: typeof STAGES[number]; jobs: Job[]; onOpen: (id: string) => void }) {
+/** Phones show one stage at a time. A held card can be dropped on another stage's name. */
+function Tab({ stage, on, count, onPick }: { stage: typeof STAGES[number]; on: boolean; count: number; onPick: () => void }) {
+  const { setNodeRef, isOver } = useDroppable({ id: `tab-${stage.id}` })
+  return <button ref={setNodeRef} data-stage={stage.id} aria-pressed={on} aria-label={`${stage.label}, ${count} jobs`} onClick={onPick}
+    className={`plate grid min-h-12 content-center rounded-md text-center text-xs leading-tight font-semibold ${isOver ? 'outline-3 outline-ink' : on ? 'outline-3 outline-accent' : ''}`}>
+    <span className="text-lg leading-none font-bold tabular-nums">{count}</span>{SHORT[stage.id]}</button>
+}
+
+function Found({ words, onOpen }: { words: string; onOpen: (id: string) => void }) {
+  const q = useQuery({ queryKey: ['jobs', 'search', words], queryFn: () => api<Job[]>(`/jobs?search=${encodeURIComponent(words)}`) })
+  const label = Object.fromEntries([...STAGES.map(s => [s.id, s.label]), ['delivered', 'Delivered'], ['cancelled', 'Cancelled']])
+  return <State q={q}><section className="panel" aria-label="Search results">{!q.data?.length && <p>No job matches “{words}”.</p>}
+    <ul className="divide-y divide-rule">{q.data?.map(j => <li key={j.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+      <p className="min-w-0 flex-1 basis-56"><span className="font-semibold">{j.title}</span><span className="block text-sm text-quiet">{j.number}, {j.customer.name}, {label[j.status]}</span></p>
+      <Money job={j} /><button className="btn" aria-label={`Open ${j.number}`} onClick={() => onOpen(j.id)}>Open</button></li>)}</ul></section></State>
+}
+
+function Column({ stage, shown, jobs, onOpen }: { stage: typeof STAGES[number]; shown: boolean; jobs: Job[]; onOpen: (id: string) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id })
-  return <section ref={setNodeRef} id={`stage-${stage.id}`} data-stage={stage.id} aria-label={stage.label} className={`flex min-h-[60dvh] snap-start flex-col rounded-lg pb-4 transition-colors ${isOver ? 'bg-fill-strong' : ''}`}>
+  return <section ref={setNodeRef} id={`stage-${stage.id}`} data-stage={stage.id} aria-label={stage.label} className={`min-h-[60dvh] flex-col rounded-lg pb-4 transition-colors md:flex md:max-h-[calc(100dvh-10rem)] ${shown ? 'flex' : 'hidden'} ${isOver ? 'bg-fill-strong' : ''}`}>
     <header className="plate mb-2 flex min-h-11 items-center gap-2 rounded-md px-3">
       <h2 className="min-w-0 py-1 text-base leading-tight md:max-[85rem]:text-sm" title={stage.label}>{stage.label}</h2><span className="ml-auto text-xl font-bold tabular-nums">{jobs.length}</span></header>
-    {jobs.length ? <ul className="flex flex-col gap-2">{jobs.map(j => <li key={j.id}><Draggable job={j} onOpen={onOpen} /></li>)}</ul>
+    {jobs.length ? <ul className="flex min-h-0 flex-col gap-2 md:overflow-y-auto">{jobs.map(j => <li key={j.id}><Draggable job={j} onOpen={onOpen} /></li>)}</ul>
       : <p className="rounded-lg border border-dashed border-edge p-4 text-center text-sm text-quiet">No jobs here</p>}
   </section>
 }

@@ -50,7 +50,7 @@ export const STAGES = [
 export type Customer = { id: string; name: string; company_name: string; phone: string; email: string; gstin: string; address: string; state_code: string; total_orders: number; total_spend: string; outstanding?: string }
 export type Artwork = {
   id: string; version: number; status: 'pending' | 'approved' | 'changes_requested'; is_bulk: boolean; rows: number; proof_link: string
-  proof_pdf: string; thumb: string; print_pdf: string; print_svg: string; approved_at: string | null; feedback: string; attachment: string
+  proof_pdf: string; thumb: string; print_pdf: string; print_svg: string; approved_by: string; approved_note: string; approved_at: string | null; feedback: string; attachment: string
 }
 export type Payment = { id: string; amount: string; type: string; mode: string; status: string; link_id: string | null; link: string; paid_at: string | null
   note: string; by: string; receipt: string; voided_at: string | null; voided_by: string; void_reason: string }
@@ -58,7 +58,7 @@ export type Job = {
   id: string; number: string; title: string; category: string; machine: string | null; specs: string; quantity: number; status: string
   due_at: string | null; total: string; paid: string; balance: string; payment_status: string; on_credit: boolean
   invoice_number: string | null; invoice: string; invoiced_at: string | null; gst: string; hsn_code: string
-  cancelled_bills: { number: string; pdf: string; credit_number: string; credit_pdf: string; reason: string }[]; files: { name: string; url: string; at: string; by: string }[]
+  ready_sent_at: string | null; cancelled_bills: { number: string; pdf: string; credit_number: string; credit_pdf: string; reason: string }[]; files: { name: string; url: string; at: string; by: string }[]
   changes?: { at: string; by: string; changes: { what: string; from: string; to: string; why?: string }[] }[]; customer: Customer; artwork: Artwork | null; versions?: Artwork[]; payments?: Payment[]
 }
 export type RateItem = {
