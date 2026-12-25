@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUp, ChevronLeft, FileText, MessageSquare, User } from 'lucide-react'
-import { api, inr, tel, when, type Me, type Quote, type RateItem } from '../lib/api'
-import { Empty, Field, formObject, Select, useAction } from '../components/ui'
+import { api, GST_RATES, inr, MODES, tel, when, type Me, type Quote, type RateItem } from '../lib/api'
+import { Dialog, Empty, Field, formObject, Select, useAction } from '../components/ui'
 import { useMe } from '../components/Shell'
 
 export default function Quotes() {
@@ -72,41 +72,82 @@ function Attachment({ m }: { m: Msg }) {
 const Avatar = ({ name }: { name: string }) => <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-fill-strong text-sm font-bold">
   {name ? name.split(/\s+/).slice(0, 2).map(w => [...w][0]).join('').toUpperCase() : <User size={18} />}</span>
 
+const FRESH = { unit: 'feet', quantity: '1', addons: [] as string[] }
+
 function Calculator() {
-  const me = useMe()
+  const me = useMe(), gst = me.tenant.charges_gst
   const items = useQuery({ queryKey: ['rates'], queryFn: () => api<RateItem[]>('/rate-card') })
-  const [spec, setSpec] = useState<Record<string, any>>({ unit: 'feet', quantity: '1', addons: [] }), [who, setWho] = useState({ customer_name: '', phone: '' })
+  const [spec, setSpec] = useState<Record<string, any>>(FRESH), [added, setAdded] = useState<{ label: string; line: any }[]>([])
+  const [extra, setExtra] = useState(false), [discount, setDiscount] = useState(''), [who, setWho] = useState({ customer_name: '', phone: '' })
   const { run, busy } = useAction()
-  const item = items.data?.find(i => i.id === spec.item_id), line = JSON.stringify(spec)
-  const ready = item && (item.pricing_type !== 'per_sqft' || (spec.width && spec.height)) && (item.pricing_type !== 'sheet_laser' || spec.minutes) && spec.quantity
-  const price = useQuery({ queryKey: ['calc', line], queryFn: () => api('/quotes/calculate', { json: { lines: [spec] } }), enabled: !!ready })
+  const item = items.data?.find(i => i.id === spec.item_id), visit = item?.pricing_type === 'custom_quote'
+  const ready = !!item && (visit ? Number(spec.amount) > 0 : (item.pricing_type !== 'per_sqft' || (spec.width && spec.height)) && (item.pricing_type !== 'sheet_laser' || !!spec.minutes) && !!spec.quantity)
+  const own = extra && !!spec.name?.trim() && Number(spec.amount) > 0
+  const current = ready || own ? spec : null
+  const lines = [...added.map(a => a.line), ...(current ? [current] : [])]
+  const body = { lines, discount: discount || 0 }, key = JSON.stringify(body)
+  const price = useQuery({ queryKey: ['calc', key], queryFn: () => api('/quotes/calculate', { json: body }), enabled: lines.length > 0 })
+  const p = lines.length ? price.data : undefined
   const set = (k: string) => (e: any) => setSpec({ ...spec, [k]: e.target.value })
   const sizes = item?.pricing_type === 'tiered_unit' ? Object.keys(item.tiers) : [], thick = item?.pricing_type === 'sheet_laser' ? Object.keys(item.tiers.thickness_rates) : []
-  const opt = (l: string[]) => Object.fromEntries(l.map(x => [x, x])), p = ready ? price.data : undefined
-  const save = (send: boolean) => run(() => api('/quotes', { json: { ...who, lines: [spec], send } }), send ? sent(me, 'Estimate sent on WhatsApp') : 'Estimate saved')
+  const opt = (l: string[]) => Object.fromEntries(l.map(x => [x, x]))
+  const reset = () => { setSpec(FRESH); setExtra(false) }
+  const keep = () => { setAdded([...added, { label: own ? spec.name : item!.name, line: current }]); reset() }
+  const save = async (send: boolean) => {
+    if (await run(() => api('/quotes', { json: { ...who, ...body, send } }), send ? sent(me, 'Estimate sent on WhatsApp') : 'Estimate saved') === undefined) return
+    reset(); setAdded([]); setDiscount(''); setWho({ customer_name: '', phone: '' })
+  }
   const n = (k: string, label: string) => <Field label={label}><input className="field" type="number" min={0} step="any" value={spec[k] ?? ''} onChange={set(k)} /></Field>
+  const before = gst ? 'Price before GST' : 'Price'
   return <section className="panel grid gap-4"><h2>Quick quote</h2>
-    <Field label="Item"><Select empty="Choose an item" value={spec.item_id ?? ''} options={Object.fromEntries((items.data ?? []).filter(i => i.is_active).map(i => [i.id, i.name]))} onChange={e => setSpec({ unit: 'feet', quantity: '1', addons: [], item_id: e.target.value })} /></Field>
+    {added.length > 0 && <ul className="divide-y divide-rule rounded-lg bg-bench px-3">{added.map((a, i) => <li key={i} className="flex items-center justify-between gap-2 py-1"><span className="min-w-0 break-words">{a.label}</span>
+      <button className="btn btn-plain px-2 text-stop" aria-label={`Remove ${a.label}`} onClick={() => setAdded(added.filter((_, j) => j !== i))}>Remove</button></li>)}</ul>}
+    {extra ? <><Field label="Extra line"><input className="field" value={spec.name ?? ''} onChange={set('name')} placeholder="Fitting at site" /></Field>
+      <div className="grid grid-cols-2 gap-2">{n('amount', before)}{gst && <Field label="GST"><Select value={spec.gst_percent ?? '18'} options={GST_RATES} onChange={set('gst_percent')} /></Field>}</div></>
+      : <Field label="Item"><Select empty="Choose an item" value={spec.item_id ?? ''} options={Object.fromEntries((items.data ?? []).filter(i => i.is_active).map(i => [i.id, i.name]))} onChange={e => setSpec({ ...FRESH, item_id: e.target.value })} /></Field>}
+    {visit && <>{n('amount', `${before}, after your site visit`)}<Field label="Details"><input className="field" value={spec.detail ?? ''} onChange={set('detail')} placeholder="3D LED letters, 8 x 2 feet" /></Field></>}
     {item?.pricing_type === 'per_sqft' && <div className="grid grid-cols-3 gap-2">{n('width', 'Width')}{n('height', 'Height')}<Field label="Unit"><Select value={spec.unit} options={opt(['feet', 'inches', 'cm', 'mm'])} onChange={set('unit')} /></Field></div>}
     {sizes.length > 0 && <Field label="Size"><Select value={spec.size ?? sizes[0]} options={opt(sizes)} onChange={set('size')} /></Field>}
     {thick.length > 0 && <div className="grid grid-cols-3 gap-2"><Field label="Thickness"><Select value={spec.thickness ?? thick[0]} options={opt(thick)} onChange={set('thickness')} /></Field>{n('sheets', 'Sheets')}{n('minutes', 'Laser min')}</div>}
     {thick.length > 0 && !spec.minutes && <p className="text-sm text-quiet">Enter the laser minutes to see the price.</p>}
-    {item && item.pricing_type !== 'custom_quote' && <Field label={item.pack_size > 1 ? `Packs of ${item.pack_size}` : 'Quantity'}><input className="field" type="number" min={1} value={spec.quantity} onChange={set('quantity')} /></Field>}
-    {item?.addons.map(a => <label key={a.name} className="flex min-h-11 items-center gap-3 first-letter:uppercase"><input type="checkbox" className="switch" checked={spec.addons.includes(a.name)} onChange={e => setSpec({ ...spec, addons: e.target.checked ? [...spec.addons, a.name] : spec.addons.filter((x: string) => x !== a.name) })} />
+    {item && !visit && <Field label={item.pack_size > 1 ? `Packs of ${item.pack_size}` : 'Quantity'}><input className="field" type="number" min={1} value={spec.quantity} onChange={set('quantity')} /></Field>}
+    {!visit && item?.addons.map(a => <label key={a.name} className="flex min-h-11 items-center gap-3 first-letter:uppercase"><input type="checkbox" className="switch" checked={spec.addons.includes(a.name)} onChange={e => setSpec({ ...spec, addons: e.target.checked ? [...spec.addons, a.name] : spec.addons.filter((x: string) => x !== a.name) })} />
       {a.name.replace(/_/g, ' ')}, {inr(a.rate)} per {a.per}</label>)}
-    {ready && price.error && <p role="alert" className="text-stop">{price.error.message}</p>}
-    {p?.requires_site_visit && <p className="rounded-md bg-stop-tint p-4 font-semibold text-stop">Hot custom lead: site visit required</p>}
-    {p && !p.requires_site_visit && <><div className="rounded-lg bg-bench p-4 tabular-nums"><p className="text-4xl font-bold">{inr(p.total_amount)}</p>{Number(p.gst_amount) > 0 && <p className="mt-1 text-quiet">{inr(p.subtotal)} + {inr(p.gst_amount)} GST</p>}<p className="mt-2 text-sm text-quiet">{p.lines[0].detail}</p></div>
-      <div className="grid grid-cols-2 gap-2"><Field label="Customer"><input className="field" value={who.customer_name} onChange={e => setWho({ ...who, customer_name: e.target.value })} /></Field><Field label="WhatsApp"><input className="field" type="tel" value={who.phone} onChange={e => setWho({ ...who, phone: e.target.value })} /></Field></div>
-      <div className="flex gap-2"><button className="btn flex-1" disabled={busy || !who.phone || !who.customer_name} onClick={() => save(false)}>Save estimate</button><button className="btn btn-main flex-1" disabled={busy || !who.phone || !who.customer_name} onClick={() => save(true)}>Send on WhatsApp</button></div></>}
+    <div className="flex flex-wrap gap-2">{current && <button className="btn" onClick={keep}>Add another item</button>}
+      {!current && <button className="btn btn-plain -ml-4" onClick={() => { setSpec(FRESH); setExtra(!extra) }}>{extra ? 'Choose from the rate card' : 'Add your own line'}</button>}</div>
+    {price.error && lines.length > 0 && <p role="alert" className="text-stop">{price.error.message}</p>}
+    {p && <><Field label="Discount in rupees (optional)"><input className="field" type="number" min={0} step="0.01" value={discount} onChange={e => setDiscount(e.target.value)} /></Field>
+      <div className="rounded-lg bg-bench p-4 tabular-nums"><p className="text-4xl font-bold">{inr(p.total_amount)}</p>{Number(p.gst_amount) > 0 && <p className="mt-1 text-quiet">{inr(p.subtotal)} + {inr(p.gst_amount)} GST</p>}{p.lines.map((l: any, i: number) => <p key={i} className="mt-1 text-sm text-quiet">{l.name}: {l.requires_site_visit ? 'needs a site visit' : l.detail}</p>)}</div>
+      {p.requires_site_visit && <p className="rounded-md bg-stop-tint p-4 font-semibold text-stop">Visit the site, then type your price.</p>}
+      {!p.requires_site_visit && <><div className="grid grid-cols-2 gap-2"><Field label="Customer"><input className="field" value={who.customer_name} onChange={e => setWho({ ...who, customer_name: e.target.value })} /></Field><Field label="WhatsApp"><input className="field" type="tel" value={who.phone} onChange={e => setWho({ ...who, phone: e.target.value })} /></Field></div>
+      <div className="flex gap-2"><button className="btn flex-1" disabled={busy || !who.phone || !who.customer_name} onClick={() => save(false)}>Save estimate</button><button className="btn btn-main flex-1" disabled={busy || !who.phone || !who.customer_name} onClick={() => save(true)}>Send on WhatsApp</button></div></>}</>}
   </section>
+}
+
+/** Asked before a job is made, so nobody is sent a link for money they already paid. */
+function MakeJob({ quote, onClose }: { quote: Quote; onClose: () => void }) {
+  const me = useMe(), { run, busy } = useAction(), [advance, setAdvance] = useState('link')
+  const more = quote.lines.length - 1
+  const save = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const d = formObject(e.currentTarget)
+    const done = advance === 'link' ? sent(me, 'Job created and advance link sent') : 'Job created'
+    if (await run(() => api(`/quotes/${quote.id}/convert`, { json: { ...d, advance, due_at: d.due_at ? new Date(d.due_at).toISOString() : null } }), done) !== undefined) onClose()
+  }
+  return <Dialog title={`Make job from ${quote.number}`} onClose={onClose}><form className="grid gap-4" onSubmit={save}>
+    <Field label="Job title"><input className="field" name="title" maxLength={200} defaultValue={`${quote.lines[0]?.name ?? ''}${more > 0 ? ` + ${more} more` : ''}`} required /></Field>
+    <Field label="Delivery"><input className="field" name="due_at" type="datetime-local" /></Field>
+    <Field label="Advance"><Select value={advance} onChange={e => setAdvance(e.target.value)} options={{ link: 'Send a link to pay', paid: 'Already paid to us', none: 'No advance' }} /></Field>
+    {advance !== 'none' && <div className="grid grid-cols-2 gap-3"><Field label="Amount"><input className="field" name="amount" type="number" step="0.01" min="0.01" max={quote.total} defaultValue={(Number(quote.total) / 2).toFixed(2)} required /></Field>
+      {advance === 'paid' && <Field label="Paid by"><Select name="mode" required empty="Choose" options={MODES} defaultValue="" /></Field>}</div>}
+    <button className="btn btn-main justify-self-start" disabled={busy}>Make job</button></form></Dialog>
 }
 
 function QuoteList() {
   const me = useMe()
-  const q = useQuery({ queryKey: ['quotes'], queryFn: () => api<Quote[]>('/quotes') }), { run, busy } = useAction()
+  const q = useQuery({ queryKey: ['quotes'], queryFn: () => api<Quote[]>('/quotes') }), { run, busy } = useAction(), [making, setMaking] = useState<Quote | null>(null)
   return <section className="panel @container mt-5"><h2 className="mb-3">Estimates</h2>{!q.data?.length ? <Empty icon={FileText}>Estimates you make or the bot sends appear here.</Empty> :
     <table className="stack w-full text-left"><thead><tr className="border-b border-rule">{['Number', 'Customer', 'Item', 'Total', 'Status', ''].map(h => <th key={h} className={`p-2 ${h === 'Total' ? 'text-right md:pr-8' : ''}`}>{h}</th>)}</tr></thead>
       <tbody>{q.data.map(x => <tr key={x.id} className="border-b border-rule last:border-0"><td className="p-2"><a className="link" href={x.pdf} target="_blank" rel="noreferrer">{x.number}</a></td><td data-label="Customer" className="p-2">{x.customer.name}</td><td data-label="Item" className="p-2">{x.lines[0]?.name}</td><td data-label="Total" className="p-2 text-right font-semibold md:pr-8">{inr(x.total)}</td>
-        <td data-label="Status" className="p-2"><span><span className={`pill ${x.status === 'converted' ? 'bg-go-tint text-go' : x.status === 'sent' ? 'bg-accent-tint text-accent' : 'bg-fill text-quiet'}`}>{x.status[0].toUpperCase() + x.status.slice(1)}</span>{x.source === 'whatsapp_bot' && <span className="ml-2 text-sm text-quiet">by bot</span>}{x.source === 'enquiry_form' && <span className="ml-2 text-sm text-quiet">from order form</span>}</span></td><td className="p-2 text-right">{x.status === 'draft' && <button className="btn mr-2" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/send`, { json: {} }), sent(me, 'Estimate sent on WhatsApp'))}>Send</button>}{['draft', 'sent'].includes(x.status) && <button className="btn" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/convert`, { json: {} }), sent(me, 'Job created and advance link sent'))}>Make job</button>}</td></tr>)}</tbody></table>}</section>
+        <td data-label="Status" className="p-2"><span><span className={`pill ${x.status === 'converted' ? 'bg-go-tint text-go' : x.status === 'sent' ? 'bg-accent-tint text-accent' : 'bg-fill text-quiet'}`}>{x.status[0].toUpperCase() + x.status.slice(1)}</span>{x.source === 'whatsapp_bot' && <span className="ml-2 text-sm text-quiet">by bot</span>}{x.source === 'enquiry_form' && <span className="ml-2 text-sm text-quiet">from order form</span>}</span></td><td className="p-2 text-right">{x.status === 'draft' && <button className="btn mr-2" disabled={busy} onClick={() => run(() => api(`/quotes/${x.id}/send`, { json: {} }), sent(me, 'Estimate sent on WhatsApp'))}>Send</button>}{['draft', 'sent'].includes(x.status) && <button className="btn" disabled={busy} onClick={() => setMaking(x)}>Make job</button>}</td></tr>)}</tbody></table>}{making && <MakeJob quote={making} onClose={() => setMaking(null)} />}</section>
 }

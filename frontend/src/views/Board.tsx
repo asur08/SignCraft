@@ -127,18 +127,20 @@ export function Deadline({ iso, done }: { iso: string | null; done?: boolean }) 
 export function Approval({ job }: { job: Job }) {
   const a = job.artwork
   if (!a) return null
-  if (a.status === 'approved') return <span className="pill bg-go-tint text-go"><BadgeCheck size={14} />Approved v{a.version}</span>
+  if (a.status === 'approved') return <><span className="pill bg-go-tint text-go"><BadgeCheck size={14} />Approved v{a.version}</span>
+    {!Number(job.paid) && Number(job.total) > 0 && !['ready_pickup', 'delivered', 'cancelled'].includes(job.status) && <span className="pill bg-wait-tint text-wait">No advance yet</span>}</>
   if (a.status === 'changes_requested') return <span className="pill bg-stop-tint text-stop"><RotateCcw size={14} />Revision requested</span>
   return <span className="pill bg-wait-tint text-wait"><Hourglass size={14} />Proof pending v{a.version}</span>
 }
 
 export function Money({ job }: { job: Job }) {
+  if (!Number(job.total)) return <span className="pill bg-wait-tint text-wait">No price yet</span>
   return Number(job.balance) > 0 ? <span className="pill bg-stop-fill text-white">Balance due {inr(job.balance)}</span> : <span className="pill bg-go-fill text-white">Paid in full</span>
 }
 
 /** One job ticket. The money strip turns solid red only at pickup, when an unpaid balance has to stop the handover. */
 function Card({ job, lifted, onOpen }: { job: Job; lifted?: boolean; onOpen?: () => void }) {
-  const owes = Number(job.balance) > 0, ready = job.status === 'ready_pickup'
+  const owes = Number(job.balance) > 0, ready = job.status === 'ready_pickup', priced = Number(job.total) > 0
   return <article className={`relative overflow-hidden rounded-lg border bg-surface transition-colors ${lifted ? 'cursor-grabbing border-edge shadow-lift' : 'border-rule hover:border-edge'}`}>
     <div className="p-3">
       <p className="flex justify-between gap-2 text-sm text-quiet tabular-nums"><span>{job.number}</span>{job.machine && <span>{MACHINES[job.machine]}</span>}</p>
@@ -146,7 +148,7 @@ function Card({ job, lifted, onOpen }: { job: Job; lifted?: boolean; onOpen?: ()
       <p className="text-quiet">{job.customer.company_name || job.customer.name}{job.quantity > 1 && `, ${job.quantity} pcs`}</p>
       <div className="mt-2.5 flex flex-wrap gap-1.5"><Deadline iso={job.due_at} done={ready} /><Approval job={job} /></div>
     </div>
-    <p className={`flex items-center justify-between gap-2 px-3 py-1.5 font-semibold tabular-nums ${!owes ? 'bg-go-tint text-go' : ready ? 'bg-stop-fill text-white' : 'bg-stop-tint text-stop'}`}>
-      {owes ? <><span>Balance due</span><span className="text-lg leading-tight font-bold">{inr(job.balance)}</span></> : <><span>Paid in full</span><BadgeCheck size={18} /></>}</p>
+    <p className={`flex items-center justify-between gap-2 px-3 py-1.5 font-semibold tabular-nums ${!priced ? 'bg-wait-tint text-wait' : !owes ? 'bg-go-tint text-go' : ready ? 'bg-stop-fill text-white' : 'bg-stop-tint text-stop'}`}>
+      {!priced ? <span>No price yet</span> : owes ? <><span>Balance due</span><span className="text-lg leading-tight font-bold">{inr(job.balance)}</span></> : <><span>Paid in full</span><BadgeCheck size={18} /></>}</p>
   </article>
 }

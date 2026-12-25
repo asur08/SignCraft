@@ -15,7 +15,7 @@ export default function JobMoney({ job, counter }: { job: Job; counter: boolean 
   }
   return <section><h3 className="mb-3">Money</h3>
     <div className="rounded-lg bg-bench p-4 tabular-nums">
-      <p className="text-sm text-quiet">Balance</p><p className={`text-4xl font-bold ${owes ? 'text-stop' : 'text-go'}`}>{inr(job.balance)}</p>
+      <p className="text-sm text-quiet">Balance</p>{!Number(job.total) ? <p className="text-2xl font-bold text-wait">No price yet. Use Edit to add one.</p> : <p className={`text-4xl font-bold ${owes ? 'text-stop' : 'text-go'}`}>{inr(job.balance)}</p>}
       <p className="mt-1 text-sm text-quiet">{inr(job.paid)} paid of {inr(job.total)}{job.on_credit && owes && ', on credit'}</p>
       {counter && owes && !cancelled && <><form key={key + job.balance} className="mt-4 grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={receive}>
         <Field label="Amount"><input name="amount" className="field" type="number" step="0.01" min="0.01" max={job.balance} defaultValue={job.balance} required /></Field>
@@ -26,11 +26,11 @@ export default function JobMoney({ job, counter }: { job: Job; counter: boolean 
     <ul className="mt-2 divide-y divide-rule">{job.payments?.map(p => <li key={p.id} className="px-4 py-2">
       <div className="flex min-h-11 flex-wrap items-center gap-x-3">
         <span className={`font-semibold tabular-nums ${p.status === 'voided' ? 'line-through' : ''}`}>{p.type === 'refund' && '−'}{inr(p.amount)}</span><span>{p.mode === 'upi_link' ? 'UPI link' : MODES[p.mode]}</span><span className="text-quiet">{said(p)}</span>
-        {p.status === 'pending' && <><a className="link" href={p.link} target="_blank" rel="noreferrer">Open link</a>
+        {p.status === 'pending' && <>{counter && p.note && !cancelled && <button className="btn px-3" disabled={busy} onClick={() => run(() => api(`/jobs/${job.id}/payments`, { json: { amount: p.amount, mode: 'upi_qr', request_key: `claim-${p.id}` } }), 'Payment recorded')}>Received</button>}<a className="link" href={p.link} target="_blank" rel="noreferrer">Open link</a>
           {me.sandbox && <button className="link" disabled={busy} onClick={() => run(() => api('/sandbox/pay', { json: { link_id: p.link_id } }), 'Test payment received')}>Test: pay this link</button>}</>}
         {p.receipt && <a className="link" href={p.receipt} target="_blank" rel="noreferrer">Receipt</a>}
         {counter && p.status === 'captured' && !p.link_id && <button className="btn btn-plain ml-auto px-2" aria-label={`Correct ${inr(p.amount)}`} onClick={() => setWrong(p)}>Correct</button>}</div>
-      {p.note && <p className="text-sm text-quiet">Reason: {p.note}</p>}
+      {p.note && (p.type === 'refund' ? <p className="text-sm text-quiet">Reason: {p.note}</p> : p.status === 'pending' && <p className="text-sm font-semibold text-wait">{p.note}. Check your bank app first.</p>)}
       {p.status === 'voided' && <p className="text-sm text-quiet">{p.voided_by} removed this on {when(p.voided_at)}: {p.void_reason}</p>}</li>)}</ul>
     {counter && Number(job.paid) > 0 && <button className="btn btn-plain" onClick={() => setRefunding(true)}>Return money to the customer</button>}
     {wrong && <Correct job={job} p={wrong} onClose={() => setWrong(null)} />}

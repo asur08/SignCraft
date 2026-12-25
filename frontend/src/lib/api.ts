@@ -58,6 +58,7 @@ export type Job = {
   id: string; number: string; title: string; category: string; machine: string | null; specs: string; quantity: number; status: string
   due_at: string | null; total: string; paid: string; balance: string; payment_status: string; on_credit: boolean
   invoice_number: string | null; invoice: string; invoiced_at: string | null; gst: string; hsn_code: string
+  cancelled_bills: { number: string; pdf: string; credit_number: string; credit_pdf: string; reason: string }[]; files: { name: string; url: string; at: string; by: string }[]
   changes?: { at: string; by: string; changes: { what: string; from: string; to: string; why?: string }[] }[]; customer: Customer; artwork: Artwork | null; versions?: Artwork[]; payments?: Payment[]
 }
 export type RateItem = {

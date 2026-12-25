@@ -25,7 +25,7 @@ export default function Proof() {
     </section>
     <div className="grid gap-4 p-4">
       {p.job.specs && <p className="whitespace-pre-line">{p.job.specs}</p>}
-      {p.status === 'approved' ? <Done title="Approved for print" text={`You approved this on ${when(p.approved_at)}. We have started work.`} />
+      {p.status === 'approved' ? <Done title="Approved for print" text={`You approved this on ${when(p.approved_at)}. We will start work soon.`} />
         : p.superseded ? <Done title="There is a newer version" text="Open the latest link we sent you on WhatsApp." />
         : p.status === 'changes_requested' ? <Done title="Changes sent to the designer" text={`“${p.feedback}” A new proof will reach you on WhatsApp.`} />
         : editing ? <form onSubmit={change} className="grid gap-4">

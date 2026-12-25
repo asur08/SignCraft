@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Copy, Pencil, Upload } from 'lucide-react'
 import { api, day, inr, MACHINES, STAGES, tel, when, type Job } from '../lib/api'
-import { Dialog, Field, Select, State, useAction, useToast } from './ui'
+import { Dialog, Field, formObject, Select, State, useAction, useToast } from './ui'
 import { useMe } from './Shell'
 import EditJob, { History } from './EditJob'
 import JobMoney from './JobMoney'
@@ -18,7 +18,12 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
   const [editing, setEditing] = useState(false), [cancelling, setCancelling] = useState(false)
   const counter = ['owner', 'counter_staff'].includes(me.user.role), open = !['delivered', 'cancelled'].includes(job.status)
   const post = (path: string, json: unknown, done?: string) => run(() => api(`/jobs/${job.id}${path}`, { json }), done)
-  const upload = (f?: File) => { if (!f) return; const form = new FormData(); form.append('file', f); run(() => api(`/jobs/${job.id}/artwork`, { form }), me.tenant.whatsapp_manual ? 'Proof made. Send it from the bar at the top.' : 'Proof made and sent on WhatsApp') }
+  const [picked, setPicked] = useState<File | null>(null), [crediting, setCrediting] = useState(false)
+  const upload = async (proof: boolean) => {
+    const form = new FormData(); form.append('file', picked!)
+    const done = !proof ? 'File kept with the job' : me.tenant.whatsapp_manual ? 'Proof made. Send it from the bar at the top.' : 'Proof made and sent on WhatsApp'
+    if (await run(() => api(`/jobs/${job.id}/${proof ? 'artwork' : 'files'}`, { form }), done) !== undefined) setPicked(null)
+  }
   const copy = (t: string) => navigator.clipboard.writeText(t).then(() => toast('Link copied'), () => toast('Could not copy. Select the link and copy it.', true))
   const stage = Object.fromEntries([...STAGES.map(s => [s.id, s.label]), ...(open ? [] : [['delivered', 'Delivered'], ['cancelled', 'Cancelled']])])
 
@@ -50,16 +55,28 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
             <button className="link inline-flex items-center gap-1" onClick={() => copy(a.proof_link)}><Copy size={14} />Copy link</button>
             {a.print_pdf && <a className="link" href={a.print_pdf} target="_blank" rel="noreferrer">Print PDF</a>}{a.print_svg && <a className="link" href={a.print_svg}>Layered SVG</a>}
             {a.attachment && <a className="link" href={a.attachment}>Client file</a>}</p></div></li>)}</ul>
-      {open && <label className="btn mt-3 w-full cursor-pointer focus-within:outline-3 focus-within:outline-accent"><Upload size={18} />Upload artwork and send proof
-        <input type="file" className="sr-only" accept=".pdf,.png,.jpg,.jpeg" disabled={busy} onChange={e => { upload(e.target.files?.[0]); e.target.value = '' }} /></label>}
+      {open && <label className="btn mt-3 w-full cursor-pointer focus-within:outline-3 focus-within:outline-accent"><Upload size={18} />Upload a file
+        <input type="file" className="sr-only" accept=".pdf,.png,.jpg,.jpeg" disabled={busy} onChange={e => { setPicked(e.target.files?.[0] ?? null); e.target.value = '' }} /></label>}
+      {job.files.length > 0 && <ul className="mt-3 text-sm">{job.files.map(f => <li key={f.url}><a className="link" href={f.url} target="_blank" rel="noreferrer">{f.name}</a> <span className="text-quiet">kept by {f.by}, {day(f.at)}</span></li>)}</ul>}
     </section>
 
     <div className="flex flex-wrap gap-2">{counter && open && <button className={`btn min-h-12 w-full ${job.status === 'ready_pickup' ? 'btn-go' : ''}`} onClick={() => onDeliver(job)}>Mark as delivered</button>}
       {counter && open && <button className="btn btn-plain text-stop" onClick={() => setCancelling(true)}>Cancel this job</button>}
       {job.invoice ? <a className="btn" href={job.invoice} target="_blank" rel="noreferrer">Open bill {job.invoice_number}{job.invoiced_at && `, ${day(job.invoiced_at)}`}</a>
-        : counter && job.status === 'delivered' && <button className="btn" disabled={busy} onClick={() => post('/invoice', {}, 'Bill made')}>Make bill</button>}
+        : counter && job.status !== 'cancelled' && Number(job.total) > 0 && <button className="btn" disabled={busy} onClick={() => post('/invoice', {}, 'Bill made')}>Make bill</button>}
+      {counter && job.invoice && <button className="btn btn-plain" onClick={() => setCrediting(true)}>Cancel this bill</button>}
       {me.sandbox && !open && <button className="btn" disabled={busy} onClick={() => run(() => api('/sandbox/run-tasks', { json: {} }), 'Scheduled messages sent')}>Test: send scheduled messages now</button>}</div>
+    {job.cancelled_bills.length > 0 && <ul className="text-sm text-quiet">{job.cancelled_bills.map(b => <li key={b.credit_number}>Bill <a className="link" href={b.pdf} target="_blank" rel="noreferrer">{b.number}</a> was cancelled by credit note <a className="link" href={b.credit_pdf} target="_blank" rel="noreferrer">{b.credit_number}</a>: {b.reason}</li>)}</ul>}
     <History job={job} />
+    {picked && <Dialog title="What is this file?" onClose={() => setPicked(null)}><div className="grid gap-3">
+      <p className="break-words">{picked.name}</p>
+      <p>A proof goes to {job.customer.name} to approve{['ready_pickup', 'approved_production'].includes(job.status) && <strong className="font-semibold">, and this job moves back to “Proof sent”</strong>}.</p>
+      <button className="btn btn-main" disabled={busy} onClick={() => upload(true)}>Send it to the customer as a proof</button>
+      <button className="btn" disabled={busy} onClick={() => upload(false)}>Only keep it with the job</button></div></Dialog>}
+    {crediting && <Dialog title={`Cancel bill ${job.invoice_number}?`} onClose={() => setCrediting(false)}><form className="grid gap-4" onSubmit={async e => { e.preventDefault(); if (await post('/credit-note', formObject(e.currentTarget), 'Bill cancelled with a credit note') !== undefined) setCrediting(false) }}>
+      <p>This makes a credit note, the official way to cancel a bill. You can then correct the job and make a fresh bill.</p>
+      <Field label="What was wrong?"><input className="field" name="reason" required maxLength={300} placeholder="Wrong price" /></Field>
+      <button className="btn btn-stop justify-self-start" disabled={busy}>Cancel the bill</button></form></Dialog>}
     {editing && <EditJob job={job} onClose={() => setEditing(false)} />}
     {cancelling && <Dialog title={`Cancel ${job.number}?`} onClose={() => setCancelling(false)}><div className="grid gap-4">
       <p>The job leaves the board and cannot be reopened.{Number(job.paid) > 0 && <strong className="font-semibold"> The customer has paid {inr(job.paid)}. We will remind you to return it.</strong>}</p>
