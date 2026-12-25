@@ -47,7 +47,7 @@ def test_not_yes(text):
 
 
 def test_no_never_makes_an_order(mcs):
-    p = "+919811100001"
+    p = "+919833300001"
     quoted(mcs, p)
     last = say(mcs, p, "Don't confirm, too costly")[-1]
     assert orders(mcs, p) == [] and "Our team will reply" in last["body"]
@@ -55,13 +55,13 @@ def test_no_never_makes_an_order(mcs):
 
 
 def test_plain_yes_makes_the_order(mcs):
-    p = "+919811100002"
+    p = "+919833300002"
     quoted(mcs, p)
     assert "Order confirmed" in say(mcs, p, "ok sheri")[-1]["body"] and len(orders(mcs, p)) == 1
 
 
 def test_question_after_price_goes_to_staff_not_menu(mcs):
-    p = "+919811100003"
+    p = "+919833300003"
     quoted(mcs, p)
     say(mcs, p, "last price?")
     thread = say(mcs, p, "are you there?")
@@ -73,7 +73,7 @@ def test_question_after_price_goes_to_staff_not_menu(mcs):
 
 
 def test_old_button_confirms_only_its_own_estimate(mcs):
-    a, b = "+919811100004", "+919811100005"
+    a, b = "+919833300004", "+919833300005"
     first = quoted(mcs, a)["buttons"][0]["id"]
     quoted(mcs, b)
     say(mcs, b, "Confirm", first)  # another customer's button
@@ -83,7 +83,7 @@ def test_old_button_confirms_only_its_own_estimate(mcs):
 
 
 def test_question_after_an_order(mcs):
-    p = "+919811100006"
+    p = "+919833300006"
     quoted(mcs, p)
     say(mcs, p, "yes")
     assert "Welcome" not in say(mcs, p, "when will it be ready?")[-1]["body"]
@@ -91,7 +91,7 @@ def test_question_after_an_order(mcs):
 
 
 def test_thanks_needs_no_answer(mcs):
-    p = "+919811100007"
+    p = "+919833300007"
     quoted(mcs, p)
     say(mcs, p, "yes")
     n = len(say(mcs, p, "Thank you sir"))
@@ -100,7 +100,7 @@ def test_thanks_needs_no_answer(mcs):
 
 
 def test_waiting_chats_are_counted_and_cleared(mcs):
-    p = "+919811100008"
+    p = "+919833300008"
     say(mcs, p, "talk to designer")
     waiting = mcs.get("/stats")["needs_human"]
     assert mcs.get("/inbox")[0]["needs_reply"]
@@ -113,14 +113,14 @@ def test_waiting_chats_are_counted_and_cleared(mcs):
 
 
 def test_chat_goes_back_to_the_bot(mcs):
-    p = "+919811100009"
+    p = "+919833300009"
     say(mcs, p, "talk to designer")
     mcs.post(f"/inbox/{p}/bot")
     assert "Which one" in say(mcs, p, "flex banner")[-1]["body"]
 
 
 def test_bot_returns_after_a_quiet_day_only_when_nothing_waits(mcs, tenants):
-    p = "+919811100010"
+    p = "+919833300010"
     say(mcs, p, "talk to designer")
     age(tenants, p, 30)
     assert "Welcome" not in say(mcs, p, "hi")[-1]["body"]  # nobody answered yet
@@ -132,7 +132,7 @@ def test_bot_returns_after_a_quiet_day_only_when_nothing_waits(mcs, tenants):
 
 
 def test_quiet_day_then_a_question_still_goes_to_staff(mcs, tenants):
-    p = "+919811100011"
+    p = "+919833300011"
     say(mcs, p, "talk to designer")
     mcs.post(f"/inbox/{p}/reply", {"text": "Hello"})
     age(tenants, p, 30)
@@ -141,7 +141,7 @@ def test_quiet_day_then_a_question_still_goes_to_staff(mcs, tenants):
 
 
 def test_price_waits_for_staff_unless_the_item_is_instant(mcs):
-    p = "+919811100012"
+    p = "+919833300012"
     last = say(mcs, p, "Backlit flex 10 x 4 feet, 1 pcs, tomorrow")[-1]
     assert "Our team will check" in last["body"] and "₹" not in last["body"] and "10 x 4 feet" in last["body"]
     assert "Needed: Backlit" not in last["body"]
@@ -156,16 +156,16 @@ def test_price_waits_for_staff_unless_the_item_is_instant(mcs):
 
 
 def test_big_order_waits_for_staff(mcs):
-    p = "+919811100013"
+    p = "+919833300013"
     last = say(mcs, p, "Star flex 100 x 40 feet, 1 pcs, tomorrow")[-1]
     assert "Our team will check" in last["body"]
 
 
 def test_yes_to_a_price_sent_from_the_counter(mcs):
     item = next(i for i in mcs.get("/rate-card") if i["name"] == "Normal Flex")
-    q = mcs.post("/quotes", {"customer_name": "Q", "phone": "9811100014", "send": True,
+    q = mcs.post("/quotes", {"customer_name": "Q", "phone": "9833300014", "send": True,
                              "lines": [{"item_id": item["id"], "width": 10, "height": 10, "quantity": 1}]}, 201)
-    assert "Order confirmed" in say(mcs, "+919811100014", "Yes")[-1]["body"]
+    assert "Order confirmed" in say(mcs, "+919833300014", "Yes")[-1]["body"]
     assert next(x for x in mcs.get("/quotes") if x["id"] == q["id"])["status"] == "converted"
 
 
@@ -173,7 +173,7 @@ def test_yes_to_a_price_sent_from_the_counter(mcs):
                                   "8 inch trophies 10 pcs, 6 inch trophies 20 pcs"])
 def test_two_things_in_one_message_go_to_staff(mcs, text):
     assert nlp.several(text)
-    p = "+9198111002%02d" % (len(text) % 100)
+    p = "+9198333002%02d" % (len(text) % 100)
     assert "₹" not in say(mcs, p, text)[-1]["body"] and chat(mcs, p)["needs_reply"]
 
 
@@ -204,14 +204,14 @@ def test_bare_quantity(text, want):
 
 
 def test_hundred_cards_are_one_box(mcs):
-    p = "+919811100015"
+    p = "+919833300015"
     for t in ("visiting card", "250"):
         last = say(mcs, p, t)[-1]
     assert "When" in last["body"]
     say(mcs, p, "tomorrow")  # 250 is not a whole number of boxes
     assert chat(mcs, p)["needs_reply"] and chat(mcs, p)["quote"] is None
-    for phone, text, count in (("+919811100016", "200 visiting cards tomorrow", "2 packs (200 pcs)"),
-                               ("+919811100017", "2 boxes visiting cards tomorrow", "2 packs (200 pcs)")):
+    for phone, text, count in (("+919833300016", "200 visiting cards tomorrow", "2 packs (200 pcs)"),
+                               ("+919833300017", "2 boxes visiting cards tomorrow", "2 packs (200 pcs)")):
         say(mcs, phone, text)
         assert count in chat(mcs, phone)["quote"]["lines"][0]
 
@@ -234,18 +234,18 @@ def test_username_customer_gets_asked_for_a_number(anon, mcs):
     who = [{"user_id": uid, "profile": {"name": "Anu", "username": "@anu"}}]
     assert deliver(anon, text_msg("u1", "Star flex 10 x 4 feet, 1 pcs, tomorrow", from_user_id=uid), contacts=who) == 200
     assert "phone number" in mcs.get(f"/inbox/{uid}")[-1]["body"]
-    deliver(anon, text_msg("u2", "98111 00301", from_user_id=uid), contacts=who)
+    deliver(anon, text_msg("u2", "98333 00301", from_user_id=uid), contacts=who)
     c = chat(mcs, uid)
-    assert c["hidden_number"] and c["name"] == "Anu" and c["contact_phone"] == "+919811100301" and c["quote"]["status"] == "draft"
+    assert c["hidden_number"] and c["name"] == "Anu" and c["contact_phone"] == "+919833300301" and c["quote"]["status"] == "draft"
     mcs.post(f"/quotes/{c['quote']['id']}/send")
     assert "₹1,038.40" in mcs.get(f"/inbox/{uid}")[-1]["body"]  # in this chat, not to the typed number
-    assert mcs.get("/inbox/+919811100301") == []
+    assert mcs.get("/inbox/+919833300301") == []
     mcs.post(f"/inbox/{uid}/reply", {"text": "ok"})
-    assert any("Anu (+919811100301)" in n["body"] for n in mcs.get("/notifications"))
+    assert any("Anu (+919833300301)" in n["body"] for n in mcs.get("/notifications"))
 
 
 def test_username_chat_joins_the_number_when_it_appears(anon, mcs):
-    uid, e164 = "IN.777", "+919811100302"
+    uid, e164 = "IN.777", "+919833300302"
     deliver(anon, text_msg("j1", "talk to designer", from_user_id=uid))
     deliver(anon, text_msg("j2", "hello?", **{"from": e164[1:], "from_user_id": uid}))
     assert [m["body"] for m in mcs.get(f"/inbox/{e164}")][::2][:1] == ["talk to designer"]
@@ -262,9 +262,9 @@ def test_live_send_uses_the_user_id(tenants):
 
 
 def test_one_broken_message_does_not_block_the_rest(anon, mcs):
-    good = "+919811100303"
-    assert deliver(anon, {"id": "b1", "type": "text", "from": "919811100304"}, text_msg("b2", "hi\u0000", **{"from": good[1:]})) == 200
+    good = "+919833300303"
+    assert deliver(anon, {"id": "b1", "type": "text", "from": "919833300304"}, text_msg("b2", "hi\u0000", **{"from": good[1:]})) == 200
     assert "Welcome" in mcs.get(f"/inbox/{good}")[-1]["body"]
     for _ in range(6):
         mcs.post("/sandbox/run-tasks")
-    assert any(n["title"] == "A WhatsApp message could not be read" and "+919811100304" in n["body"] for n in mcs.get("/notifications"))
+    assert any(n["title"] == "A WhatsApp message could not be read" and "+919833300304" in n["body"] for n in mcs.get("/notifications"))
