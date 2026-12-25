@@ -21,7 +21,13 @@ Multi-tenant B2B SaaS for Indian print, signage, trophy, UV and laser studios.
 ## Business laws
 - Money is `Decimal`, rounded half-up to 2 places. `amount_paid` is always captured payments less captured refunds.
 - Never delete or edit a payment. Void it with a reason (`void_payment`) or record a refund. Forms that save money or a job send a `request_key`, so a retry cannot save twice.
-- A bill is made once, at delivery, and never again. Money that comes later gets a receipt.
+- A job has one live bill, made at delivery or earlier on request. It is never changed or deleted: `credit_note` cancels it and a fresh one can be made. Money that comes later gets a receipt.
+- A job with no price cannot reach pickup or delivery.
+- The pickup message goes once (`jobs.ready_sent_at`). Staff see the words before anything is sent to a customer.
+- A yes taken by phone or at the counter is saved with the staff name (`approved_by`), apart from a yes on the client's page.
+- The bot quotes nothing until a shop has active rates, and confirms no estimate older than 7 days (`intake.STALE`).
+- Template wording in `services/templates.py` must match the `params` sent with each `template=`.
+- Bulk runs refuse rather than cut a blank name, a letter no font can draw, or a tag the drawing has broken.
 - Editing a job or a customer's number goes through `edit_job`, `change_job_customer` or `change_phone`, which keep the history.
 - A job with artwork cannot go on machine unless the newest version is approved.
 - Approval records are append-only (a Postgres trigger enforces it).
