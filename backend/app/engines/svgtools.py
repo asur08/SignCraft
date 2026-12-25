@@ -1,4 +1,5 @@
 """Safe SVG parsing, units, style lookup, layer separation and SVG to PDF."""
+
 import copy
 import re
 
@@ -14,8 +15,20 @@ INK = "http://www.inkscape.org/namespaces/inkscape"
 NSMAP = {None: SVG, "xlink": XLINK, "inkscape": INK}
 MM_PER = {"mm": 1.0, "cm": 10.0, "in": 25.4, "pt": 25.4 / 72, "pc": 25.4 / 6, "px": 25.4 / 96, "": 25.4 / 96}
 FORBIDDEN = {"script", "foreignObject", "iframe", "animate", "set", "animateTransform", "animateMotion"}
-DEF_TAGS = {"defs", "symbol", "clipPath", "mask", "pattern", "linearGradient", "radialGradient", "style",
-            "metadata", "title", "desc", "namedview"}
+DEF_TAGS = {
+    "defs",
+    "symbol",
+    "clipPath",
+    "mask",
+    "pattern",
+    "linearGradient",
+    "radialGradient",
+    "style",
+    "metadata",
+    "title",
+    "desc",
+    "namedview",
+}
 SHAPES = {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "image", "use"}
 HAIRLINE_MM = 0.001
 
@@ -29,8 +42,9 @@ def local(el) -> str:
 
 
 def parse_svg(data: bytes):
-    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False,
-                             remove_comments=True, remove_pis=True)
+    parser = etree.XMLParser(
+        resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False, remove_comments=True, remove_pis=True
+    )
     try:
         root = etree.fromstring(data, parser)
     except (etree.XMLSyntaxError, ValueError):
@@ -153,8 +167,19 @@ def style(el, name: str, default=None):
 
 
 def is_red(color: str | None) -> bool:
+    """Red, or close enough that the designer meant a cut line."""
     c = (color or "").replace(" ", "").lower()
-    return c in ("red", "#f00", "#ff0000", "rgb(255,0,0)", "#ff0000ff", "rgb(100%,0%,0%)")
+    if c == "red":
+        return True
+    if m := re.fullmatch(r"#([0-9a-f]{6})(?:[0-9a-f]{2})?", c):
+        r, g, b = (int(m.group(1)[i : i + 2], 16) for i in (0, 2, 4))
+    elif m := re.fullmatch(r"#([0-9a-f])([0-9a-f])([0-9a-f])", c):
+        r, g, b = (int(x * 2, 16) for x in m.groups())
+    elif m := re.fullmatch(r"rgb\((\d+(?:\.\d+)?)(%?),(\d+(?:\.\d+)?)%?,(\d+(?:\.\d+)?)%?\)", c):
+        r, g, b = (float(m.group(i)) * (2.55 if m.group(2) else 1) for i in (1, 3, 4))
+    else:
+        return False
+    return r >= 200 and g <= 70 and b <= 70
 
 
 def layer_of(el) -> str:
@@ -203,8 +228,9 @@ def split_layers(root, laser: bool, mm_per_unit: float) -> dict[str, list]:
                 if laser and layer != "ART":
                     _set_laser_style(node, layer, mm_per_unit)
                 for anc in reversed(chain):
-                    wrap = etree.Element(q("g"), {k: v for k, v in anc.attrib.items()
-                                                    if k not in ("id", "class", "data-layer")})
+                    wrap = etree.Element(
+                        q("g"), {k: v for k, v in anc.attrib.items() if k not in ("id", "class", "data-layer")}
+                    )
                     wrap.append(node)
                     node = wrap
                 out[layer].append(node)
@@ -216,9 +242,15 @@ def split_layers(root, laser: bool, mm_per_unit: float) -> dict[str, list]:
 
 
 def svg_doc(width_mm: float, height_mm: float, children, defs=()) -> bytes:
-    root = etree.Element(q("svg"), {
-        "width": f"{width_mm:.4f}mm", "height": f"{height_mm:.4f}mm",
-        "viewBox": f"0 0 {width_mm:.4f} {height_mm:.4f}"}, nsmap=NSMAP)
+    root = etree.Element(
+        q("svg"),
+        {
+            "width": f"{width_mm:.4f}mm",
+            "height": f"{height_mm:.4f}mm",
+            "viewBox": f"0 0 {width_mm:.4f} {height_mm:.4f}",
+        },
+        nsmap=NSMAP,
+    )
     if defs:
         box = etree.SubElement(root, q("defs"))
         for d in defs:
@@ -238,6 +270,7 @@ def layer_group(name: str, children):
 def _no_fetch(url, *_):
     if url.startswith("data:image/"):
         from urllib.request import urlopen
+
         return urlopen(url).read()  # data: URI only; no network
     raise ValueError("External resources are blocked")
 

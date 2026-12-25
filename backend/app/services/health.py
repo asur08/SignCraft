@@ -1,4 +1,5 @@
 """Is the app really working, and telling someone when it is not."""
+
 import logging
 import threading
 import time
@@ -21,8 +22,11 @@ def check() -> list[str]:
     try:
         with system_scope():
             db.execute(text("SELECT 1"))
-            late = db.scalar(select(func.count(BackgroundTask.id)).where(
-                BackgroundTask.status == "queued", BackgroundTask.run_at < utcnow() - STUCK))
+            late = db.scalar(
+                select(func.count(BackgroundTask.id)).where(
+                    BackgroundTask.status == "queued", BackgroundTask.run_at < utcnow() - STUCK
+                )
+            )
     except Exception:
         log.exception("Health check: database")
         db.rollback()

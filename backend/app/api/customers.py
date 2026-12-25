@@ -1,14 +1,16 @@
 import re
 
-from flask import Blueprint, g
-from sqlalchemy import func, select
+from flask import Blueprint, g, request
+from sqlalchemy import func, or_, select
 
+from ..clean import clean
 from ..db import db
 from ..errors import AppError
 from ..models import Customer, Job
 from ..services.gst import state_code
 from ..services.jobs import change_phone, find
-from .common import body, customer_json, ok, roles, text
+from ..services.nlp import normalize_phone
+from .common import body, customer_json, like, ok, page_of, roles, text
 from .jobs import serialize
 
 bp = Blueprint("customers", __name__)
@@ -25,11 +27,37 @@ def gstin(data: dict) -> str:
 @bp.get("/customers")
 @roles("counter_staff")
 def ledger():
+    """Who owes most comes first, then the newest customers."""
     due = func.coalesce(func.sum(Job.balance_due).filter(Job.status != "cancelled"), 0)
-    rows = db.execute(select(Customer, due).outerjoin(
-        Job, (Job.customer_id == Customer.id) & (Job.tenant_id == Customer.tenant_id)
-    ).group_by(Customer.id).order_by(due.desc(), Customer.name).limit(500))
-    return ok([{**customer_json(c), "outstanding": d} for c, d in rows])
+    query = (
+        select(Customer, due)
+        .outerjoin(Job, (Job.customer_id == Customer.id) & (Job.tenant_id == Customer.tenant_id))
+        .group_by(Customer.id)
+        .order_by(due.desc(), Customer.created_at.desc(), Customer.id)
+    )
+    if words := clean(request.args.get("search", "")).strip()[:80]:
+        matches = [Customer.name.ilike(like(words)), Customer.company_name.ilike(like(words))]
+        if len(digits := re.sub(r"\D", "", words)) >= 4:
+            matches.append(Customer.phone_whatsapp.like(f"%{digits}%"))
+        query = query.where(or_(*matches))
+    return ok([{**customer_json(c), "outstanding": d} for c, d in db.execute(page_of(query))])
+
+
+@bp.get("/customers/owed")
+@roles("counter_staff")
+def owed():
+    return ok(
+        {"total": db.scalar(select(func.coalesce(func.sum(Job.balance_due), 0)).where(Job.status != "cancelled"))}
+    )
+
+
+@bp.get("/customers/lookup")
+@roles("counter_staff", "designer")
+def lookup():
+    """Whose number is this? Asked while a form is filled in, because two people can share one."""
+    e164 = normalize_phone(request.args.get("phone", ""))
+    c = db.scalar(select(Customer).where(Customer.phone_whatsapp == e164)) if e164 else None
+    return ok({"name": c.name, "company_name": c.company_name} if c else None)
 
 
 @bp.get("/customers/<customer_id>")

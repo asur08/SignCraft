@@ -1,4 +1,5 @@
 """Engine, sessions and the fail-closed tenant isolation hook."""
+
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar

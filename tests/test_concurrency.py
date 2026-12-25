@@ -1,4 +1,5 @@
 """Races and stale-state cases found in the database review."""
+
 import json
 import threading
 from decimal import Decimal
@@ -28,6 +29,7 @@ def race(app, *fns):
                 db.rollback()
             finally:
                 db.remove()
+
     threads = [threading.Thread(target=work, args=(f,)) for f in fns]
     [t.start() for t in threads]
     [t.join(20) for t in threads]
@@ -41,6 +43,7 @@ def in_mcs(tenants, fn):
         with tenant_scope(tid):
             fn(gate)
             db.commit()  # requests commit inside the scope
+
     return run
 
 
@@ -50,6 +53,7 @@ def test_child_insert_then_numbering_does_not_deadlock(app, tenants):
         db.flush()  # takes KEY SHARE on the tenant row
         gate.wait()
         svc.next_number("next_invoice_number")
+
     assert race(app, in_mcs(tenants, step), in_mcs(tenants, step)) == []
 
 
@@ -67,6 +71,7 @@ def test_webhook_and_counter_payment_do_not_deadlock(app, tenants, mcs, new_job)
             gate.wait()
             threading.Event().wait(0.15)
             svc.record_payment(job, 100, "cash")
+
         assert race(app, in_mcs(tenants, hook), in_mcs(tenants, counter)) == []
 
 
@@ -75,6 +80,7 @@ def test_same_new_customer_twice_at_once(app, tenants):
         gate.wait()
         svc.get_or_create_customer("New", "9811100011")
         threading.Event().wait(0.1)
+
     assert race(app, in_mcs(tenants, step), in_mcs(tenants, step)) == []
 
 
@@ -87,6 +93,7 @@ def test_order_counter_keeps_both_orders(app, tenants, mcs):
         c = svc.find(svc.Customer, cid, "Customer")
         gate.wait()
         svc.create_job(customer=c, title="t", category="uv_gifts", total=10)
+
     assert race(app, in_mcs(tenants, step), in_mcs(tenants, step)) == []
     assert next(c for c in mcs.get("/customers") if c["phone"] == "+919811100012")["total_orders"] == 2
 
@@ -113,10 +120,18 @@ def test_lower_total_and_cancel_retire_links(mcs, anon, new_job):
 
 
 def test_unknown_paid_link_alerts_owner(anon, mcs):
-    body = json.dumps({"event": "payment_link.paid", "payload": {"payment_link": {"entity": {"id": "plink_ghost"}},
-                       "payment": {"entity": {"id": "pay_ghost", "amount": 12300}}}}).encode()
-    anon.client.post("/api/webhooks/razorpay/mcs-kochi", data=body,
-                     headers={"X-Razorpay-Signature": sign("demo-rzp-secret", body)})
+    body = json.dumps(
+        {
+            "event": "payment_link.paid",
+            "payload": {
+                "payment_link": {"entity": {"id": "plink_ghost"}},
+                "payment": {"entity": {"id": "pay_ghost", "amount": 12300}},
+            },
+        }
+    ).encode()
+    anon.client.post(
+        "/api/webhooks/razorpay/mcs-kochi", data=body, headers={"X-Razorpay-Signature": sign("demo-rzp-secret", body)}
+    )
     assert any("pay_ghost" in n["body"] for n in mcs.get("/notifications"))
 
 
@@ -126,8 +141,13 @@ def test_approval_cannot_be_undone_in_database(mcs, anon, new_job, ctx):
         db.execute(text("UPDATE artwork_versions SET approval_status='pending' WHERE id=:i"), {"i": art["id"]})
 
 
-@pytest.mark.parametrize("sql", ["UPDATE jobs SET balance_due = 999999 WHERE id=:i",
-                                 "UPDATE payments SET paid_at = NULL WHERE job_id=:i AND status='captured'"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE jobs SET balance_due = 999999 WHERE id=:i",
+        "UPDATE payments SET paid_at = NULL WHERE job_id=:i AND status='captured'",
+    ],
+)
 def test_money_rules_hold_in_database(new_job, ctx, sql):
     with pytest.raises(DBAPIError):
         db.execute(text(sql), {"i": new_job()["id"]})

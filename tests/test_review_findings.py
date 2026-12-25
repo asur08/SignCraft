@@ -1,4 +1,5 @@
 """Cases found in the Python review."""
+
 import re
 from datetime import datetime
 
@@ -11,9 +12,16 @@ NOW = datetime(2026, 12, 2, 10, tzinfo=nlp.IST)
 HEAD = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50">'
 
 
-@pytest.mark.parametrize("text,qty", [
-    ("6 x 4 feet flex banner", None), ("5 x 3 ft board", None), ("Rahul 9847012345 flex banner", None),
-    ("6 x 4 feet flex banner 2 nos", 2), ("25 wooden mementos 8 inch", 25)])
+@pytest.mark.parametrize(
+    "text,qty",
+    [
+        ("6 x 4 feet flex banner", None),
+        ("5 x 3 ft board", None),
+        ("Rahul 9847012345 flex banner", None),
+        ("6 x 4 feet flex banner 2 nos", 2),
+        ("25 wooden mementos 8 inch", 25),
+    ],
+)
 def test_size_and_phone_are_not_quantity(text, qty):
     assert nlp.quantity(text) == qty
 
@@ -28,6 +36,7 @@ def test_amount_needs_digits_and_whole_word(ctx):
     def amounts(text):
         r = nlp.parse_job(text)
         return r["total_amount"], r["advance_paid"]
+
     assert amounts("total, advance 500") == (None, "500.00")
     assert amounts("subtotal 500") == (None, None)
 
@@ -39,8 +48,9 @@ def test_mixed_units():
 
 def spans(body, row):
     """Horizontal extent of each drawn run."""
-    piece = merge.render_piece(merge.load_template((HEAD + body + "</svg>").encode(), "t.svg"), row,
-                               merge.MergeOptions(), [], "")
+    piece = merge.render_piece(
+        merge.load_template((HEAD + body + "</svg>").encode(), "t.svg"), row, merge.MergeOptions(), [], ""
+    )
     out = []
     for p in piece.iter(svgtools.q("path")):
         xs = [float(x) for x in re.findall(r"(-?[\d.]+) -?[\d.]+", p.get("d"))]
@@ -62,8 +72,9 @@ def test_tspan_runs_do_not_overlap_or_overflow(anchor):
 
 
 def test_tag_case_is_ignored():
-    r = merge.merge(merge.load_template((HEAD + '<text x="5" y="25">{{Name}}</text></svg>').encode(), "t.svg"),
-                    [{"name": "Anu"}])
+    r = merge.merge(
+        merge.load_template((HEAD + '<text x="5" y="25">{{Name}}</text></svg>').encode(), "t.svg"), [{"name": "Anu"}]
+    )
     assert r.warnings == []
 
 
@@ -74,6 +85,13 @@ def test_quoted_local_gradient_survives_and_remote_does_not():
 
 
 def test_group_fill_rule_is_kept():
-    r = merge.merge(merge.load_template((HEAD + '<g fill-rule="evenodd"><path d="M0 0h9v9z"/></g>'
-                    '<text x="5" y="25">{{name}}</text></svg>').encode(), "t.svg"), [{"name": "A"}])
+    r = merge.merge(
+        merge.load_template(
+            (
+                HEAD + '<g fill-rule="evenodd"><path d="M0 0h9v9z"/></g><text x="5" y="25">{{name}}</text></svg>'
+            ).encode(),
+            "t.svg",
+        ),
+        [{"name": "A"}],
+    )
     assert b'fill-rule="evenodd"' in r.svg

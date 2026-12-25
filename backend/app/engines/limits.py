@@ -1,6 +1,7 @@
 """Heavy artwork work runs in its own short-lived process, with a time limit and a memory limit.
 
 One very large or hostile file then fails on its own, instead of stopping the shop's app."""
+
 import logging
 import multiprocessing as mp
 import threading
@@ -9,7 +10,7 @@ from ..errors import AppError
 
 log = logging.getLogger(__name__)
 SECONDS = 90
-MEMORY = 2 * 1024 ** 3  # address space, so well above what a real job uses
+MEMORY = 2 * 1024**3  # address space, so well above what a real job uses
 _slots = threading.BoundedSemaphore(2)
 _ctx = mp.get_context("forkserver") if "forkserver" in mp.get_all_start_methods() else None
 if _ctx:
@@ -21,6 +22,7 @@ def _child(pipe, memory, func, args):
     try:
         if memory:
             import resource
+
             resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
         pipe.send(("ok", func(*args)))
     except AppError as e:

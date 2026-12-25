@@ -1,17 +1,42 @@
 """Shape text with HarfBuzz (needed for Malayalam conjuncts) and return vector outlines."""
+
 from functools import lru_cache
 from pathlib import Path
 
 import uharfbuzz as hb
 
 FONT_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
-CHAIN = ("Latin", "LatinExt", "Malayalam")
+OURS = ("Latin", "LatinExt", "Malayalam")
+CHAIN = OURS
+_custom = b""
 
 
 @lru_cache
 def _font(name: str, bold: bool):
-    face = hb.Face((FONT_DIR / f"{name}-{'Bold' if bold else 'Regular'}.ttf").read_bytes())
+    face = hb.Face(
+        _custom if name == "Custom" else (FONT_DIR / f"{name}-{'Bold' if bold else 'Regular'}.ttf").read_bytes()
+    )
     return hb.Font(face), face.upem, frozenset(face.unicodes)
+
+
+def use_font(data: bytes) -> None:
+    """Draw with the shop's own font first, ours for the letters it lacks. Empty bytes: ours only."""
+    global CHAIN, _custom
+    _custom, CHAIN = data, ("Custom", *OURS) if data else OURS
+    _font.cache_clear()
+
+
+def font_letters(data: bytes) -> int:
+    try:
+        return len(hb.Face(data).unicodes)
+    except Exception:
+        return 0
+
+
+def missing(text: str) -> set[str]:
+    """Characters no font here can draw. They would print as empty boxes."""
+    have = [_font(n, False)[2] for n in CHAIN]
+    return {c for c in text if not c.isspace() and c not in "\u200c\u200d" and not any(ord(c) in h for h in have)}
 
 
 def _pick(ch: str, bold: bool, previous: str) -> str:
@@ -56,8 +81,9 @@ def text_width(text: str, size: float, bold: bool = False) -> float:
     return shape(text, bold)[0] * size
 
 
-def outline(text: str, x: float, y: float, size: float, bold: bool = False, anchor: str = "start",
-            x_scale: float = 1.0) -> str:
+def outline(
+    text: str, x: float, y: float, size: float, bold: bool = False, anchor: str = "start", x_scale: float = 1.0
+) -> str:
     """SVG path data for `text` with its baseline at (x, y)."""
     width, glyphs = shape(text, bold)
     origin = x - {"start": 0.0, "middle": 0.5, "end": 1.0}.get(anchor, 0.0) * width * size * x_scale

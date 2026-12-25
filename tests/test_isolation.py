@@ -17,9 +17,18 @@ def test_every_table_except_tenants_has_indexed_tenant_fk(app):
         assert any(fk.column.table.name == "tenants" for fk in col.foreign_keys)
 
 
-@pytest.mark.parametrize("stmt", [
-    select(Job), select(Job.id), select(func.count()).select_from(Job), select(func.count(Job.id)),
-    select(1).where(select(Job.id).exists()), update(Job).values(title="x"), delete(Job)])
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        select(Job),
+        select(Job.id),
+        select(func.count()).select_from(Job),
+        select(func.count(Job.id)),
+        select(1).where(select(Job.id).exists()),
+        update(Job).values(title="x"),
+        delete(Job),
+    ],
+)
 def test_queries_without_scope_fail_closed(ctx, stmt):
     with pytest.raises(TenantContextMissing):
         db.execute(stmt)
@@ -57,15 +66,23 @@ def test_database_rejects_cross_tenant_parent(tenants):
     with tenant_scope(tenants["mcs-kochi"].id):
         cid = db.scalar(select(Customer.id).limit(1))
     with pytest.raises(IntegrityError):
-        db.execute(text("INSERT INTO jobs (id,tenant_id,job_number,customer_id,title,category,specifications_text,quantity,"
-                        "status,total_amount,gst_amount,amount_paid,balance_due,payment_status,on_credit,invoice_pdf_url) "
-                        "VALUES (:i,:t,'X',:c,'x','uv_gifts','',1,'new',0,0,0,0,'paid',false,'')"),
-                   {"i": uuid.uuid4(), "t": tenants["kochi-print-hub"].id, "c": cid})
+        db.execute(
+            text(
+                "INSERT INTO jobs (id,tenant_id,job_number,customer_id,title,category,specifications_text,quantity,"
+                "status,total_amount,gst_amount,amount_paid,balance_due,payment_status,on_credit,invoice_pdf_url) "
+                "VALUES (:i,:t,'X',:c,'x','uv_gifts','',1,'new',0,0,0,0,'paid',false,'')"
+            ),
+            {"i": uuid.uuid4(), "t": tenants["kochi-print-hub"].id, "c": cid},
+        )
 
 
 def test_row_level_security_on_every_table(ctx):
-    off = db.execute(text("SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE "
-                          "n.nspname='public' AND relkind='r' AND NOT relrowsecurity AND relname<>'alembic_version'")).all()
+    off = db.execute(
+        text(
+            "SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE "
+            "n.nspname='public' AND relkind='r' AND NOT relrowsecurity AND relname<>'alembic_version'"
+        )
+    ).all()
     assert off == []
 
 
@@ -90,6 +107,7 @@ def test_login_and_csrf_required(anon, app):
 
 def test_audit_rows_cannot_change(tenants, mcs, anon, new_job):
     from tests.test_proof import approve_new
+
     approve_new(mcs, anon, new_job())
     for sql in ("UPDATE proof_audit_events SET client_ip='x'", "DELETE FROM proof_audit_events"):
         with pytest.raises(DBAPIError, match="append-only"):

@@ -21,7 +21,23 @@ Multi-tenant B2B SaaS for Indian print, signage, trophy, UV and laser studios.
 ## Business laws
 - Money is `Decimal`, rounded half-up to 2 places. `amount_paid` is always captured payments less captured refunds.
 - Never delete or edit a payment. Void it with a reason (`void_payment`) or record a refund. Forms that save money or a job send a `request_key`, so a retry cannot save twice.
-- A bill is made once, at delivery, and never again. Money that comes later gets a receipt.
+- A job has one live bill, made at delivery or earlier on request. It is never changed or deleted: `credit_note` cancels it and a fresh one can be made. Money that comes later gets a receipt.
+- A job with no price cannot reach pickup or delivery.
+- The pickup message goes once (`jobs.ready_sent_at`). Staff see the words before anything is sent to a customer.
+- A yes taken by phone or at the counter is saved with the staff name (`approved_by`), apart from a yes on the client's page.
+- The bot quotes nothing until a shop has active rates, and confirms no estimate older than 7 days (`intake.STALE`).
+- Template wording in `services/templates.py` must match the `params` sent with each `template=`.
+- Words that staff send with one tap come from `services/messages.py`, and staff see them before they go. Add new kinds there.
+- A message WhatsApp never answered about is `unsure`: a person says if it arrived. Never send it again by itself.
+- A total is rounded to whole rupees with its own rounding line, on estimates and bills alike.
+- A bill that lacks something the law asks for lists it in `bill_gaps`; staff see the list before the bill is made.
+- An operator sees no prices, balances or payments, and can only move a job between on machine and ready.
+- Customers follow an order through `jobs.track_token`. It is a different secret from the proof link, and gives no way to approve.
+- A name a customer corrects on the proof page makes a new version, which is what gets approved. The old version stays as it was.
+- Alerts are read per person, not per shop.
+- `artwork_versions.merge_json` keeps the names and settings of a bulk run. Correcting a name and ordering again both redo the run from it.
+- There is one plan. Payment for it is recorded by hand (`python -m app.admin`).
+- Bulk runs refuse rather than cut a blank name, a letter no font can draw, or a tag the drawing has broken.
 - Editing a job or a customer's number goes through `edit_job`, `change_job_customer` or `change_phone`, which keep the history.
 - A job with artwork cannot go on machine unless the newest version is approved.
 - Approval records are append-only (a Postgres trigger enforces it).
@@ -51,5 +67,6 @@ scripts/dev-db.sh                                  # local Postgres on port 5432
 cd backend && ../.venv/bin/alembic upgrade head && ../.venv/bin/python -m app.seed
 .venv/bin/python -m pytest tests -q --cov=backend/app   # from repo root
 cd frontend && npx tsc -b && npm run build
+cd frontend && BASE_URL=http://localhost:5050 npm run test:screens   # real browser, needs a freshly seeded demo
 ```
 Run: `cd backend && ../.venv/bin/python -m app.wsgi` (port 5050), `cd frontend && npm run dev` (port 5173).

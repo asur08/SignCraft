@@ -84,8 +84,9 @@ def test_credit_delivery_keeps_balance_then_finalizes(mcs, new_job):
 
 def test_roles_on_money(app, new_job):
     from tests.conftest import login
+
     j, op = new_job(), login(app, "operator@mcskochi.in")
-    op.post(f"/jobs/{j['id']}/move", {"status": "designing"})
+    op.post(f"/jobs/{j['id']}/move", {"status": "designing"}, 403)
     op.post(f"/jobs/{j['id']}/payments", {"amount": 1, "mode": "cash"}, 403)
     op.post(f"/jobs/{j['id']}/move", {"status": "delivered", "settlement": {"mode": "cash"}}, 403)
     login(app, "designer@mcskochi.in").get("/settings", 403)
@@ -95,7 +96,12 @@ def test_edit_total(mcs, new_job):
     j = new_job()
     path = f"/jobs/{j['id']}"
     mcs.call("patch", path, 400, {"total_amount": 100})
-    assert mcs.call("patch", path, 200, {"total_amount": 9000, "machine": "laser", "due_at": "2027-01-01T10:00:00+05:30"})["balance"] == "6000.00"
+    assert (
+        mcs.call("patch", path, 200, {"total_amount": 9000, "machine": "laser", "due_at": "2027-01-01T10:00:00+05:30"})[
+            "balance"
+        ]
+        == "6000.00"
+    )
     mcs.call("patch", path, 400, {"machine": "toaster"})
     mcs.call("patch", path, 400, {"due_at": "2027-01-01T10:00:00"})
 
@@ -108,10 +114,17 @@ def test_smart_paste_example(mcs):
     assert (due.weekday(), due.hour) == (5, 16)
 
 
-@pytest.mark.parametrize("text,expected", [
-    ("6x4 ft flex", {"width": "6", "height": "4", "unit": "feet"}), ("10 x 4 അടി", {"width": "10", "height": "4", "unit": "feet"}),
-    ("24\" x 36\"", {"width": "24", "height": "36", "unit": "inches"}), ("600mm x 400mm", {"width": "600", "height": "400", "unit": "mm"}),
-    ("8 adi x 3 adi venam", {"width": "8", "height": "3", "unit": "feet"}), ("hello", {})])
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("6x4 ft flex", {"width": "6", "height": "4", "unit": "feet"}),
+        ("10 x 4 അടി", {"width": "10", "height": "4", "unit": "feet"}),
+        ('24" x 36"', {"width": "24", "height": "36", "unit": "inches"}),
+        ("600mm x 400mm", {"width": "600", "height": "400", "unit": "mm"}),
+        ("8 adi x 3 adi venam", {"width": "8", "height": "3", "unit": "feet"}),
+        ("hello", {}),
+    ],
+)
 def test_dimensions(text, expected):
     assert nlp.dimensions(text) == expected
 
