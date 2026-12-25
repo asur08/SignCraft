@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, rectIntersection, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
 import { BadgeCheck, Clock, Hourglass, Link2, PackageCheck, Plus, RotateCcw } from 'lucide-react'
 import { api, inr, MACHINES, STAGES, when, type Job } from '../lib/api'
@@ -27,7 +27,7 @@ export default function Board() {
   const [params, setParams] = useSearchParams()
   const owed = useQuery({ queryKey: ['jobs', 'owed'], queryFn: () => api<Job[]>('/jobs?owed=1'), enabled: params.get('only') === 'unpaid' })
   const [adding, setAdding] = useState(false), [sharing, setSharing] = useState(false), [dragging, setDragging] = useState<Job | null>(null), [delivering, setDelivering] = useState<Job | null>(null)
-  const toast = useToast(), qc = useQueryClient(), manual = useMe().tenant.whatsapp_manual
+  const toast = useToast(), qc = useQueryClient(), me = useMe(), manual = me.tenant.whatsapp_manual
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }), useSensor(KeyboardSensor))
   const machine = params.get('machine') ?? '', only = params.get('only') ?? '', open = params.get('job')
@@ -60,6 +60,7 @@ export default function Board() {
       <button className="btn max-md:px-3" onClick={() => setSharing(true)}><Link2 size={18} /><span className="max-md:sr-only">Order form link</span></button>
       <button className="btn btn-main" onClick={() => setAdding(true)}><Plus size={18} />New job</button>
     </header>
+    {me.user.role === 'owner' && <Setup onShare={() => setSharing(true)} />}
     <EnquiryStrip />
     {only === 'unpaid' && <Owed jobs={(owed.data ?? []).filter(j => !machine || j.machine === machine)} onOpen={id => set('job', id)} />}
     <State q={q}>
@@ -112,6 +113,15 @@ function Draggable({ job, onOpen }: { job: Job; onOpen: (id: string) => void }) 
   // The activator ref keeps Enter on the title opening the job instead of starting a drag.
   return <div ref={el => { setNodeRef(el); setActivatorNodeRef(el) }} {...listeners} {...attributes} role="group" aria-label={`${job.number} ${job.title}`} className="rounded-lg" style={{ opacity: isDragging ? .35 : 1, touchAction: 'manipulation' }}>
     <Card job={job} onOpen={() => onOpen(job.id)} /></div>
+}
+
+/** A new shop's short list. It goes away when everything is done. */
+function Setup({ onShare }: { onShare: () => void }) {
+  const q = useQuery({ queryKey: ['setup'], queryFn: () => api<{ key: string; done: boolean; text: string }[]>('/setup') })
+  const left = q.data?.filter(t => !t.done) ?? [], to: Record<string, string> = { prices: '/rates', upi: '/settings#shop', address: '/settings#shop' }
+  if (!left.length) return null
+  return <section className="panel mb-4"><h2 className="mb-2">Finish setting up your shop</h2><ul className="group-list">{left.map(t => <li key={t.key} className="flex items-center justify-between gap-3"><span>{t.text}</span>{to[t.key] && <Link className="btn" to={to[t.key]}>Open</Link>}</li>)}
+    <li className="flex items-center justify-between gap-3"><span>Share your order link with customers</span><button className="btn" onClick={onShare}>Share</button></li></ul></section>
 }
 
 export function Deadline({ iso, done }: { iso: string | null; done?: boolean }) {

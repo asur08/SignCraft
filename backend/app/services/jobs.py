@@ -621,7 +621,8 @@ def convert_quote(quote: Quote, advance: bool = True, *, amount=None, title: str
         customer=customer, title=title or first["name"] + (f" + {more} more" if more else ""),
         category=first["category"], total=quote.total_amount, gst=quote.gst_amount, quantity=first["quantity"],
         quote_id=quote.id, due_at=due_at or parse_due(first.get("due_at")),
-        specs="\n".join(f"{l['name']}: {l['detail']}" if more else l["detail"] for l in quote.line_items_json))
+        specs="\n".join(f"{l['name']}: {l['detail']}" if more else l["detail"] for l in quote.line_items_json)
+        + (f"\nCheck the date: customer wrote “{first['date_note']}”" if first.get("date_note") else ""))
     quote.status = "converted"
     ask = pricing.money(pricing.num(amount, "Advance", strict=True)) if amount else pricing.money(quote.total_amount / 2)
     if ask > quote.total_amount:

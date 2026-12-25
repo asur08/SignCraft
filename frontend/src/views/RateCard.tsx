@@ -24,9 +24,10 @@ function Price({ i }: { i: RateItem }) {
 
 export default function RateCard() {
   const q = useQuery({ queryKey: ['rates'], queryFn: () => api<RateItem[]>('/rate-card') }), me = useMe()
-  const [edit, setEdit] = useState<Partial<RateItem> | null>(null), owner = me.user.role === 'owner'
+  const [edit, setEdit] = useState<Partial<RateItem> | null>(null), owner = me.user.role === 'owner', { run, busy } = useAction()
   return <div className="page"><header className="mb-5 flex flex-wrap items-center justify-between gap-3"><h1>Rate card and add-ons</h1>{owner && <button className="btn btn-main" onClick={() => setEdit({})}><Plus size={18} />Add item</button>}</header>
-    <State q={q}><div className="panel @container">{!q.data?.length && <Empty icon={IndianRupee}>No rates yet. Add your first item so the bot and counter can quote.</Empty>}
+    <State q={q}><div className="panel @container">{!q.data?.length && <Empty icon={IndianRupee}>No rates yet. The WhatsApp bot quotes nothing until you have some.{owner && <span className="mt-3 block"><button className="btn" disabled={busy} onClick={() => run(() => api('/rate-card/starter', { json: {} }), 'Example items added. Check each price, then switch it on.')}>Start with a typical price list</button></span>}</Empty>}
+      {!!q.data?.length && !q.data.some(i => i.is_active) && <p className="p-2">Everything is switched off. Open each item, put in your price and switch on “Offer this item”.</p>}
       <table className="stack w-full text-left"><thead><tr className="border-b border-rule">{['Item', 'Price', 'Add-ons', 'Tax', ''].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{Object.entries(CATEGORIES).map(([c, label]) => { const rows = q.data?.filter(i => i.category === c) ?? []; return rows.length === 0 ? null : [
         <tr key={c}><th colSpan={5} className="px-2 pt-7 pb-2 text-lg font-bold in-[tr:first-child]:pt-4 max-md:px-0">{label}</th></tr>,
         ...rows.map(i => <tr key={i.id} className={`border-t border-rule ${i.is_active ? '' : 'text-quiet'}`}><td className="p-2 font-semibold">{i.name}{!i.is_active && <span className="pill ml-2 bg-fill text-quiet">Off</span>}{i.instant_price && <span className="block text-sm font-normal text-quiet">Bot sends this price</span>}</td><td data-label="Price" className="p-2"><Price i={i} /></td>
@@ -51,6 +52,7 @@ function Editor({ item, onClose }: { item: Partial<RateItem>; onClose: () => voi
   const mini = 'field min-w-0'
   return <Dialog title={item.id ? 'Edit rate' : 'Add rate'} onClose={onClose}><form onSubmit={save} className="grid gap-4 sm:grid-cols-2">
     <Field label="Name" className="sm:col-span-2"><input className="field" name="name" defaultValue={item.name} required /></Field>
+    <Field label="Other names customers use" hint="Separate with commas, in any language. For example: മെമന്റോ, wood shield." className="sm:col-span-2"><input className="field" name="aliases" maxLength={300} defaultValue={item.aliases} /></Field>
     <Field label="Category"><Select name="category" options={CATEGORIES} defaultValue={item.category} /></Field><Field label="Priced by"><Select name="pricing_type" options={TYPES} value={type} onChange={e => setType(e.target.value)} /></Field>
     {type === 'per_sqft' && <><Num n="base_rate" l="Rate per sq.ft" v={item.base_rate} /><Num n="min_units" l="Minimum sq.ft" v={item.min_units} /><Num n="multiplier" l="Material multiplier" v={item.multiplier ?? '1'} /></>}
     {type === 'sheet_laser' && <><Num n="base_rate" l="Rate per laser minute" v={item.base_rate} /><fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-2 font-semibold">Sheet rates</legend>

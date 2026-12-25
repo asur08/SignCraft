@@ -10,8 +10,9 @@ from sqlalchemy.dialects.postgresql import insert
 from ..db import current_tenant_id, db
 from ..engines import pricing
 from ..errors import AppError
-from ..models import Customer, Notification, Quote, RateCardItem, WhatsAppMessage, WhatsAppSession, utcnow
+from ..models import Customer, Job, Notification, Quote, RateCardItem, WhatsAppMessage, WhatsAppSession, utcnow
 from . import documents, llm, nlp, storage, whatsapp
+from .security import public_file_url
 from . import gst as tax
 from .jobs import convert_quote, find, get_or_create_customer, next_number
 from .plan import locked
@@ -37,6 +38,34 @@ INSTANT_LIMIT = Decimal(50000)  # a bigger order is always checked by a person f
 QUIET = timedelta(hours=24)  # after this long with nothing unanswered, the bot may take the chat again
 SAME_BURST = timedelta(minutes=10)
 TEAM_WILL_REPLY = "Thank you. Our team will reply here shortly. / ഞങ്ങൾ ഉടൻ മറുപടി തരാം."
+
+
+HOURS = re.compile(r"\b(?:shop|you)\b.*\b(?:open|closed?|closing)\b|\b(?:open|closing|shop) (?:time|timings?|hours?)\b"
+                   r"|\btimings?\b\s*\??$|\bworking hours\b|\bwhen (?:do|will) you (?:open|close)\b", re.I)
+WHERE = re.compile(r"\bwhere (?:are|is) (?:you|the shop|your shop)\b|\b(?:shop |your )(?:location|address)\b"
+                   r"|^\s*(?:location|address)\s*\??\s*$|\bevid[ae]ya(?:anu)?\b|എവിടെ(?:യാണ്)?\s*\??$", re.I)
+STATUS = re.compile(r"\b(?:is|when will|has) (?:my|the) (?:order|job|work)\b|\b(?:order|job) status\b|\bstatus of my\b"
+                    r"|\bmy (?:order|job|work) (?:ready|done|aayo)\b|\b(?:ready|kazhinjo) aayo\b|റെഡി ആയോ", re.I)
+CANCEL = re.compile(r"\s*(?:(?:please|pls) )?(?:cancel(?: (?:it|this|my order|order|the order))?|venda|vendaa|വേണ്ട)\W*", re.I)
+CHANGE = re.compile(r"instead|\bwant|\bneed|venam|venda|change|\bnot\b|വേണം", re.I)
+STAGE_WORDS = {"new": "received", "designing": "being designed", "proof_sent": "waiting for your approval of the proof",
+               "approved_production": "being made", "ready_pickup": "ready for pickup"}
+STALE = timedelta(days=7)  # the estimate says it holds this long
+
+
+def _answer(session, text: str) -> str:
+    """Plain questions the shop's saved details can answer, at any point in a chat."""
+    tenant = whatsapp.current_tenant()
+    if STATUS.search(text):
+        jobs = db.execute(select(Job.job_number, Job.title, Job.status).join(Customer, Customer.id == Job.customer_id)
+                          .where(Customer.phone_whatsapp == session.customer_phone,
+                                 Job.status.not_in(("delivered", "cancelled"))).order_by(Job.created_at.desc()).limit(5))
+        return "\n".join(f"{n} {title}: {STAGE_WORDS[status]}." for n, title, status in jobs)
+    if HOURS.search(text) and tenant.shop_hours:
+        return f"We are open {tenant.shop_hours}."
+    if WHERE.search(text) and tenant.address:
+        return "\n".join(v for v in (tenant.address, tenant.google_maps_url) if v)
+    return ""
 
 
 def is_yes(text: str) -> bool:
@@ -72,6 +101,14 @@ def _pick_item(text: str, items: list[RateCardItem]):
     return best[1] if best[0] and tied == 1 else None
 
 
+def _by_other_name(text: str):
+    """The names a shop added for an item, such as its Malayalam name."""
+    low = text.lower()
+    hits = [i for i in db.scalars(select(RateCardItem).where(RateCardItem.is_active.is_(True), RateCardItem.aliases != ""))
+            if any(n.strip() and re.search(rf"(?<![^\W_]){re.escape(n.strip().lower())}", low) for n in i.aliases.split(","))]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _read(text: str, data: dict, awaiting: str) -> dict:
     """Merge everything the message reveals, then use the pending question to read bare answers."""
     found = dict(data)
@@ -97,8 +134,10 @@ def _read(text: str, data: dict, awaiting: str) -> dict:
         found["phone"] = number
     if due := nlp.due_date(text):
         found["deadline"], found["due_at"] = text.strip()[:80], due.isoformat()
-    elif awaiting == "deadline":
-        found["deadline"] = text.strip()[:80]
+    elif awaiting == "deadline" and nlp.VAGUE_DATE.search(text):
+        found["deadline"] = text.strip()[:80]  # staff are told to check it
+    if not found.get("item_id") and (named := _by_other_name(text)):
+        found["category"], found["item_id"] = named.category, str(named.id)
     if found.get("category") and not found.get("item_id") and awaiting in ("item", ""):
         if item := _pick_item(text, _items(found["category"])):
             found["item_id"] = str(item.id)
@@ -243,7 +282,8 @@ def _count(data: dict) -> str:
 
 def _noted(item, data: dict) -> str:
     size = f"{data['width']} x {data['height']} {data['unit']}" if data.get("width") else data.get("size", "")
-    due = f"{datetime.fromisoformat(data['due_at']):%A %d %b, %I:%M %p}" if data.get("due_at") else data["deadline"]
+    due = (f"{datetime.fromisoformat(data['due_at']):%A %d %b, %I:%M %p}" if data.get("due_at")
+           else f"{data['deadline']} (we will confirm the date)")
     return "\n".join(v for v in (item.name, size, _count(data), f"Needed: {due}") if v)
 
 
@@ -265,7 +305,8 @@ def _send_quote(session, data: dict) -> None:
         return
     hidden = not is_phone(session.customer_phone)
     customer = get_or_create_customer(session.customer_name, data["phone"] if hidden else session.customer_phone)
-    quote = make_quote(customer, [{**line, "due_at": data.get("due_at")}], "whatsapp_bot")
+    check = "" if data.get("due_at") else data["deadline"]
+    quote = make_quote(customer, [{**line, "due_at": data.get("due_at"), "date_note": check}], "whatsapp_bot")
     session.collected_data_json = {**data, "quote_id": str(quote.id)}
     if hidden or not item.instant_price or quote.total_amount > INSTANT_LIMIT:
         _to_staff(session, f"Check and send a price: {documents.inr(quote.total_amount)}", wait, noted.replace("\n", ", "))
@@ -289,7 +330,8 @@ def send_estimate(quote, customer) -> None:
     whatsapp.send(session.customer_phone, f"Hi {customer.name}, your estimate {quote.quote_number} is "
                   f"{documents.inr(quote.total_amount)}{documents.gst_words(quote)}.", document=quote.pdf_url,
                   buttons=quote_buttons(quote), filename=f"{quote.quote_number}.pdf", template="estimate_ready",
-                  params=[customer.name, quote.quote_number, documents.inr(quote.total_amount)])
+                  params=[customer.name, quote.quote_number, documents.inr(quote.total_amount),
+                          public_file_url(quote.pdf_url)])
 
 
 def _uuid(value) -> uuid.UUID | None:
@@ -309,6 +351,10 @@ def _confirm(session, quote_id: str, text: str) -> None:
         return
     if quote.status == "converted":
         whatsapp.send(session.customer_phone, "Your order is already confirmed. We will message you here with updates.")
+        return
+    if utcnow() - quote.created_at > STALE:
+        _to_staff(session, "Confirm today's price for an old estimate",
+                  "That estimate is more than 7 days old, so our team will confirm today's price here.", quote.quote_number)
         return
     if locked(whatsapp.current_tenant()):
         _call_us(session, text)
@@ -356,6 +402,9 @@ def _start(session, text: str = "") -> None:
     if locked(whatsapp.current_tenant()):
         _call_us(session, text or "Asked to start an order")
         return
+    if not db.scalar(select(RateCardItem.id).where(RateCardItem.is_active.is_(True)).limit(1)):
+        _wait_for_staff(session, text or "Said hello", False)  # no price list yet: the bot stays quiet about prices
+        return
     session.current_state, session.collected_data_json = "collect:category", {}
     if text:
         _collect(session, text)
@@ -382,6 +431,13 @@ def handle_message(phone: str, text: str, *, name: str = "", button_id: str = ""
         _file_received(session, media, burst)
     elif action == "confirm_order":
         _confirm(session, quote_id, text)
+    elif not action and (reply := _answer(session, text)):
+        whatsapp.send(session.customer_phone, reply)
+    elif CANCEL.fullmatch(text) and state.startswith("collect:"):
+        session.current_state, session.collected_data_json = "menu", {}
+        whatsapp.send(session.customer_phone, "No problem, cancelled. Say hi whenever you need us.")
+    elif CANCEL.fullmatch(text) and state in ("quoted", "ordered"):
+        _to_staff(session, "A customer wants to cancel", TEAM_WILL_REPLY, text)
     elif action == "talk_designer" or HUMAN.search(text):
         if state == "human":
             _wait_for_staff(session, text, burst)
@@ -416,6 +472,10 @@ def _collect(session, text: str) -> None:
     asked = session.current_state.partition(":")[2]
     asked = "" if asked == "category" else asked
     before = {k: v for k, v in session.collected_data_json.items() if k != "misses"} if session.current_state != "menu" else {}
+    other = nlp.detect_category(text)
+    if before.get("category") and other and other != before["category"] and (asked == "item" or CHANGE.search(text)):
+        before = {k: v for k, v in before.items() if k in ("quantity", "deadline", "due_at", "phone")}
+        asked = ""
     data = _read(text, before, asked)
     awaiting, question = _next_question(data, not is_phone(session.customer_phone))
     stuck = awaiting and awaiting == session.current_state.partition(":")[2] and data == before

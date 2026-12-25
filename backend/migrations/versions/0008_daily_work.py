@@ -11,6 +11,8 @@ COLUMNS = [
     ("jobs", sa.Column("files_json", JSONB, server_default="[]", nullable=False)),
     ("tenants", sa.Column("next_credit_number", sa.Integer, server_default="1", nullable=False)),
     ("tenants", sa.Column("credit_fy", sa.String(7), server_default="", nullable=False)),
+    ("rate_card_items", sa.Column("aliases", sa.String(300), server_default="", nullable=False)),
+    ("tenants", sa.Column("whatsapp_business_id", sa.String(60), server_default="", nullable=False)),
 ]
 
 

@@ -84,6 +84,7 @@ class Tenant(Timestamps, Base):
     trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     past_due_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # first failed charge
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    whatsapp_business_id: Mapped[str] = mapped_column(String(60), default="", server_default="")
     next_credit_number: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     credit_fy: Mapped[str] = mapped_column(String(7), default="", server_default="")
     next_quote_number: Mapped[int] = mapped_column(Integer, default=1001)
@@ -126,6 +127,7 @@ class RateCardItem(TenantScoped, Base):
     instant_price: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Pieces in one priced unit, such as a box of 100 cards. Customers ask in pieces; the rate is per pack.
     pack_size: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    aliases: Mapped[str] = mapped_column(String(300), default="", server_default="")  # other names customers use
     __table_args__ = (own_key(), one_of("category", CATEGORIES), one_of("pricing_type", PRICING_TYPES),
                       CheckConstraint("pack_size > 0", name="ck_pack_size"))
 

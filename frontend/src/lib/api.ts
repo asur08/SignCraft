@@ -63,7 +63,7 @@ export type Job = {
 }
 export type RateItem = {
   id: string; category: string; name: string; pricing_type: string; base_rate: string; min_units: string; multiplier: string; setup_fee: string
-  tiers: any; addons: { name: string; rate: string; per: string }[]; gst_percent: string; hsn_code: string; is_active: boolean; instant_price: boolean; pack_size: number
+  tiers: any; addons: { name: string; rate: string; per: string }[]; gst_percent: string; hsn_code: string; is_active: boolean; instant_price: boolean; aliases?: string; pack_size: number
 }
 export type Me = {
   user: { name: string; role: string; email: string }

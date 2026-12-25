@@ -11,8 +11,9 @@ from sqlalchemy import select
 from ..db import db
 from ..engines.pricing import money
 from ..errors import AppError
-from ..models import Customer, Job, Payment
+from ..models import Customer, Job, Payment, RateCardItem
 from ..services import gst as tax
+from ..services import whatsapp
 from .common import ok, roles
 
 bp = Blueprint("reports", __name__)
@@ -21,6 +22,19 @@ ZERO = Decimal("0.00")
 
 def _brief(job: Job, name: str) -> dict:
     return {"id": str(job.id), "number": job.job_number, "title": job.title, "customer": name, "balance": job.balance_due}
+
+
+@bp.get("/setup")
+def setup():
+    """What a new shop still has to do. The bot quotes nothing until there is a price list."""
+    t = whatsapp.current_tenant()
+    some = lambda q: db.scalar(q.limit(1)) is not None
+    return ok([{"key": k, "done": bool(done), "text": text} for k, text, done in (
+        ("prices", "Check your prices and switch items on", some(select(RateCardItem.id).where(RateCardItem.is_active.is_(True)))),
+        ("upi", "Add your UPI ID, so customers can pay", t.upi_id),
+        ("address", "Add your shop address and opening hours", t.address and t.shop_hours),
+        ("job", "Make your first job", some(select(Job.id))),
+    )])
 
 
 @bp.get("/reports/today")

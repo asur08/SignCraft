@@ -8,19 +8,29 @@ from ..engines.pricing import FEET_PER_UNIT
 from . import llm
 
 IST = ZoneInfo("Asia/Kolkata")
+# English words match from the start of a word, so "open" is not a pen and "design" is not a sign.
 CATEGORY_WORDS = {
-    "flex_signage": r"flex|banner|sign|board|hoarding|vinyl|sunboard|standee|ഫ്ലെക്സ്|ഫ്ലക്സ്|ബാനർ|ബോർഡ്",
-    "trophies_mementos": r"troph|memento|momento|shield|medal|plaque|award|ട്രോഫി|മെമന്റോ|മൊമെന്റോ|ഷീൽഡ്",
-    "uv_gifts": r"\buv\b|mug|gift|pen\b|bottle|key ?chain|മഗ്|ഗിഫ്റ്റ്|സമ്മാന",
-    "laser_cutting": r"laser|acrylic cut|mdf|cnc|engrav|ലേസർ|കട്ടിംഗ്",
-    "print_stationery": r"visiting card|business card|letter ?head|bill book|notice|brochure|poster|നോട്ടീസ്|കാർഡ്",
+    "flex_signage": r"\b(?:flex|banner|sign(?:s|age|board)?\b|board|hoarding|vinyl|sunboard|standee)|ഫ്ലെക്സ്|ഫ്ലക്സ്|ബാനർ|ബോർഡ്",
+    "trophies_mementos": r"\b(?:troph|memento|momento|shield|medal|plaque|award)|ട്രോഫി|മെമന്റോ|മൊമെന്റോ|ഷീൽഡ്",
+    "uv_gifts": r"\b(?:uv\b|mug|gift|pens?\b|bottle|key ?chain)|മഗ്|ഗിഫ്റ്റ്|സമ്മാന",
+    "laser_cutting": r"\b(?:laser|acrylic cut|mdf|cnc|engrav)|ലേസർ|കട്ടിംഗ്",
+    "print_stationery": r"\b(?:visiting card|business card|letter ?head|bill book|notice|brochure|poster)|നോട്ടീസ്|കാർഡ്",
 }
+# "not flex", "flex venda": the customer is saying what they do not want.
+NEGATED = re.compile(r"\b(?:not|no|don'?t want|dont need|instead of)\s+(?:a |an |any |the )?[a-z]+(?: board)?"
+                     r"|[a-z]+\s+(?:venda|vendaa|alla)\b|\S+\s+വേണ്ട", re.I)
 UNITS = {
     "feet": r"feet|foot|ft\.?|adi|അടി|['’]", "inches": r"inch(?:es)?|in\b|inchu|ഇഞ്ച്|[\"”]",
     "cm": r"cms?|സെ\.?മീ", "mm": r"mms?|മി\.?മീ",
 }
 _UNIT = "|".join(UNITS.values())
 DIM = re.compile(rf"(\d+(?:\.\d+)?)\s*({_UNIT})?\s*(?:x|×|\*|by|into|gunam)\s*(\d+(?:\.\d+)?)\s*({_UNIT})?", re.I)
+_ALONG, _ACROSS = r"(?:neelam|length|നീളം)", r"(?:veethi|vീതി|width|വീതി|uyaram|height|ഉയരം)"
+NUMBER_WORDS = {
+    1: "one|onnu|oru|ഒന്ന്|ഒരു", 2: "two|randu|rand|രണ്ട്", 3: "three|moonnu|moonu|മൂന്ന്", 4: "four|naalu|nalu|നാല്",
+    5: "five|anchu|അഞ്ച്", 6: "six|aaru|ആറ്", 7: "seven|ezhu|ഏഴ്", 8: "eight|ettu|എട്ട്", 9: "nine|onpathu|ഒമ്പത്",
+    10: "ten|pathu|പത്ത്",
+}
 # 6'6", 6 ft 6 in, and 6'6 when it is followed by "x" or the end of the text
 FEET_INCHES = re.compile(r"(\d+)\s*(?:(?:feet|foot|ft\.?|adi|അടി|['’])\s*(\d{1,2}(?:\.\d+)?)\s*(?:inch(?:es)?|in\b|inchu|ഇഞ്ച്|[\"”]|'')"
                          r"|['’]\s*(\d{1,2})(?=\s*(?:x|×|\*|by\b|$)))", re.I)
@@ -28,15 +38,23 @@ RANGE = re.compile(r"\d+\s*(?:-|–|to|or)\s*\d+", re.I)
 INCHES = re.compile(r"(\d+(?:\.\d+)?)\s*-?\s*(?:inch|in\b|\"|”|ഇഞ്ച്)", re.I)
 PACKS = re.compile(r"(?<![\d.,-])(\d{1,5})\s*(?:box|pack)(?:es|ets?|s)?\b", re.I)
 QTY = re.compile(r"(?<![\d.-])(\d{1,6})(?!\d)\s*(?:pcs?|pieces?|nos?\.?|numbers?|qty|ennam|ennem|എണ്ണം|copies|(?:\w+ ){0,2}(?:memento|momento|troph|mug|plaque|medal|board|banner|badge|card|key ?chain|name ?plate))", re.I)
-DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6,
-        "തിങ്കൾ": 0, "ചൊവ്വ": 1, "ബുധൻ": 2, "വ്യാഴം": 3, "വെള്ളി": 4, "ശനി": 5, "ഞായർ": 6}
+DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+LOCAL_DAYS = (r"തിങ്ക|thinka", r"ചൊവ്വ|chovva", r"ബുധ|budhan", r"വ്യാഴ|vyazh", r"വെള്ളിയാഴ്ച|velliyazh",
+              r"ശനിയ|ശനി(?![^\s,.!?])|shaniyazh", r"ഞായ|njayar|nhayar")  # Monday first
+MONTHS = ("jan(?:uary)?", "feb(?:ruary)?", "mar(?:ch)?", "apr(?:il)?", "may", "june?", "july?", "aug(?:ust)?",
+          "sep(?:t(?:ember)?)?", "oct(?:ober)?", "nov(?:ember)?", "dec(?:ember)?")
+_MONTH = "|".join(MONTHS)
+MONTH_DAY = re.compile(rf"\b(?:(\d{{1,2}})(?:st|nd|rd|th)?\s*(?:of\s+)?({_MONTH})|({_MONTH})\.?\s*(\d{{1,2}})(?:st|nd|rd|th)?)\b")
+# Words that are a fair answer to "when?", even though no day can be read from them.
+VAGUE_DATE = re.compile(r"asap|urgent|soon|week|month|hurry|any ?time|pettenn|udane|വേഗം|പെട്ടെന്ന്|ഉടൻ|ആഴ്ച|\d", re.I)
 AMOUNT = r"(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(k\b)?"
 JOB_FIELDS = ("customer_name", "phone", "title", "category", "quantity", "specifications", "total_amount",
               "advance_paid", "payment_mode", "due_at")
 
 
 def detect_category(text: str) -> str | None:
-    return next((c for c, p in CATEGORY_WORDS.items() if re.search(p, text, re.I)), None)
+    wanted = NEGATED.sub(" ", text)
+    return next((c for c, p in CATEGORY_WORDS.items() if re.search(p, wanted, re.I)), None)
 
 
 def _unit(raw: str | None) -> str | None:
@@ -50,7 +68,14 @@ def tidy_numbers(text: str) -> str:
     def feet(m):
         value = Decimal(m.group(1)) + Decimal(m.group(2) or m.group(3)) / 12
         return f"{value.quantize(Decimal('0.001')).normalize():f} ft"
-    return FEET_INCHES.sub(feet, text)
+    text = FEET_INCHES.sub(feet, text)
+    for number, words in NUMBER_WORDS.items():  # only in front of a counting word
+        text = re.sub(rf"(?<![^\W\d_])(?:{words})(?=\s+(?:ennam|ennem|എണ്ണം|pcs|pieces?|nos\b))", str(number), text, flags=re.I)
+    # "10 adi neelam 4 adi veethi" and "6 feet 3 feet" are sizes
+    text = re.sub(rf"(\d+(?:\.\d+)?)\s*({_UNIT})?\s*{_ALONG}[\s,]*(?:and\s+)?(\d+(?:\.\d+)?)\s*({_UNIT})?\s*{_ACROSS}",
+                  r"\1 \2 x \3 \4", text, flags=re.I)
+    return re.sub(rf"(\d+(?:\.\d+)?)\s*(feet|foot|ft\.?|adi|അടി)\s+(?:and\s+)?(\d+(?:\.\d+)?)\s*(feet|foot|ft\.?|adi|അടി)(?![^\W\d_])",
+                  r"\1 \2 x \3 \4", text, flags=re.I)
 
 
 def dimensions(text: str) -> dict:
@@ -103,7 +128,18 @@ def due_date(text: str, now: datetime | None = None) -> datetime | None:
     now = now or datetime.now(IST)
     low = text.lower()
     day = None
-    if re.search(r"\btoday\b|innu|ഇന്ന്", low):
+    if re.search(r"day after tomorrow|mattannal|mattanal|മറ്റന്നാൾ", low):
+        day = now.date() + timedelta(days=2)
+    elif m := MONTH_DAY.search(low):
+        number = int(m.group(1) or m.group(4))
+        month = next(i for i, p in enumerate(MONTHS, 1) if re.fullmatch(p, m.group(2) or m.group(3)))
+        try:
+            day = now.date().replace(month=month, day=number)
+            if day < now.date():
+                day = day.replace(year=day.year + 1)
+        except ValueError:
+            return None
+    elif re.search(r"\btoday\b|\binnu\b|ഇന്ന്", low):
         day = now.date()
     elif re.search(r"tomorrow|naale|nale|നാളെ", low):
         day = now.date() + timedelta(days=1)
@@ -118,11 +154,10 @@ def due_date(text: str, now: datetime | None = None) -> datetime | None:
     elif m := re.search(r"(?:in\s+)?(\d{1,2})\s*(?:days?|divasam|ദിവസം)", low):
         day = now.date() + timedelta(days=int(m.group(1)))
     else:
-        m = re.search(r"\b(mon|tue|wed|thu|fri|sat|sun)(?:\w*day)?\b", low) or re.search(
-            "(" + "|".join(k for k in DAYS if not k.isascii()) + ")", low)
-        if m:
-            ahead = (DAYS[m.group(1)] - now.weekday()) % 7
-            day = now.date() + timedelta(days=ahead or 7)
+        m = re.search(r"\b(mon|tue|wed|thu|fri|sat|sun)(?:(?:s|nes|rs|ur)?day)?\b", low)
+        weekday = DAYS[m.group(1)] if m else next((i for i, p in enumerate(LOCAL_DAYS) if re.search(p, low)), None)
+        if weekday is not None:
+            day = now.date() + timedelta(days=(weekday - now.weekday()) % 7 or 7)
     if day is None:
         return None
     t = re.search(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b", low)

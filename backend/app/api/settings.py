@@ -7,7 +7,7 @@ from werkzeug.security import generate_password_hash
 from ..db import db, system_scope
 from ..errors import AppError
 from ..models import ROLES, User
-from ..services import whatsapp
+from ..services import templates, whatsapp
 from ..services.security import base_url, encrypt
 from ..services.jobs import find
 from .auth import check_password
@@ -16,7 +16,7 @@ from .customers import gstin
 
 bp = Blueprint("settings", __name__)
 PLAIN = {"name": 160, "tagline": 200, "owner_name": 120, "phone": 20, "email": 200, "address": 1000, "shop_hours": 160,
-         "upi_id": 100, "whatsapp_phone_number_id": 60, "razorpay_key_id": 60}
+         "upi_id": 100, "whatsapp_phone_number_id": 60, "whatsapp_business_id": 60, "razorpay_key_id": 60}
 URLS = ("google_maps_url", "google_review_url", "logo_url")
 SECRETS = ("whatsapp_access_token", "whatsapp_app_secret", "whatsapp_verify_token", "razorpay_key_secret",
            "razorpay_webhook_secret")
@@ -69,6 +69,18 @@ def save():
             setattr(t, f"{key}_encrypted", encrypt(value))
     db.commit()
     return ok(settings_json(t))
+
+
+@bp.get("/settings/templates")
+@roles()
+def wording():
+    return ok([{"name": n, "text": t} for n, t in templates.TEMPLATES.items()])
+
+
+@bp.post("/settings/templates/check")
+@roles()
+def check_wording():
+    return ok(templates.check(whatsapp.current_tenant()))
 
 
 def user_json(u):
