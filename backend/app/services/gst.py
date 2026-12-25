@@ -6,13 +6,17 @@
 """
 import re
 from datetime import datetime
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from ..engines import pricing
 from ..errors import AppError
 
 IST = ZoneInfo("Asia/Kolkata")
 HSN = re.compile(r"\d{4}(\d{2}){0,2}")  # 4, 6 or 8 digits; SAC codes are 6
 COMPOSITION_NOTE = "Composition taxable person, not eligible to collect tax on supplies."
+
+RATES = (0, 5, 18)  # the 12% rate ended on 22 September 2025
 
 # GST state codes, as used in the first two digits of a GSTIN.
 STATES = {
@@ -29,6 +33,13 @@ STATES = {
 
 def charges_gst(tenant) -> bool:
     return bool(tenant.gstin) and not tenant.gst_composition
+
+
+def rate(value) -> Decimal:
+    percent = pricing.num(value, "GST")
+    if percent not in RATES:
+        raise AppError("GST must be 0, 5 or 18. The 12% rate ended in September 2025.")
+    return percent
 
 
 def document_title(tenant) -> str:

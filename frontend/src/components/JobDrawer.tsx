@@ -8,17 +8,17 @@ import { Approval, Deadline, Money } from '../views/Board'
 
 export default function JobDrawer({ id, onClose, onDeliver }: { id: string; onClose: () => void; onDeliver: (j: Job) => void }) {
   const q = useQuery({ queryKey: ['job', id], queryFn: () => api<Job>(`/jobs/${id}`) })
-  return <Dialog side title={q.data ? `${q.data.number}` : 'Job'} onClose={onClose}><State q={q}>{q.data && <Body job={q.data} onDeliver={j => { onClose(); onDeliver(j) }} />}</State></Dialog>
+  return <Dialog side title={q.data ? `${q.data.number}` : 'Job'} onClose={onClose}><State q={q}>{q.data && <Body job={q.data} onClose={onClose} onDeliver={j => { onClose(); onDeliver(j) }} />}</State></Dialog>
 }
 
-function Body({ job, onDeliver }: { job: Job; onDeliver: (j: Job) => void }) {
+function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDeliver: (j: Job) => void }) {
   const { run, busy } = useAction(), toast = useToast(), me = useMe()
-  const [mode, setMode] = useState('')
-  const counter = ['owner', 'counter_staff'].includes(me.user.role), open = job.status !== 'delivered'
+  const [mode, setMode] = useState(''), [cancelling, setCancelling] = useState(false)
+  const counter = ['owner', 'counter_staff'].includes(me.user.role), open = !['delivered', 'cancelled'].includes(job.status)
   const post = (path: string, json: unknown, done?: string) => run(() => api(`/jobs/${job.id}${path}`, { json }), done)
   const upload = (f?: File) => { if (!f) return; const form = new FormData(); form.append('file', f); run(() => api(`/jobs/${job.id}/artwork`, { form }), 'Proof made and sent on WhatsApp') }
   const copy = (t: string) => navigator.clipboard.writeText(t).then(() => toast('Link copied'), () => toast('Could not copy. Select the link and copy it.', true))
-  const stage = Object.fromEntries([...STAGES.map(s => [s.id, s.label]), ...(open ? [] : [['delivered', 'Delivered']])])
+  const stage = Object.fromEntries([...STAGES.map(s => [s.id, s.label]), ...(open ? [] : [['delivered', 'Delivered'], ['cancelled', 'Cancelled']])])
 
   return <div className="grid gap-7">
     <div><h3 className="text-2xl">{job.title}</h3><p className="mt-1">{job.customer.name}{job.customer.company_name && `, ${job.customer.company_name}`}</p>
@@ -63,8 +63,12 @@ function Body({ job, onDeliver }: { job: Job; onDeliver: (j: Job) => void }) {
     </section>
 
     <div className="flex flex-wrap gap-2">{counter && open && <button className="btn btn-go min-h-12 w-full" onClick={() => onDeliver(job)}>Mark as delivered</button>}
+      {counter && open && <button className="btn btn-plain text-stop" onClick={() => setCancelling(true)}>Cancel this job</button>}
       {job.invoice ? <a className="btn" href={job.invoice} target="_blank" rel="noreferrer">Open {job.invoice_number}</a>
-        : counter && !open && <button className="btn" disabled={busy} onClick={() => post('/invoice', {}, 'Invoice made')}>Make invoice</button>}
+        : counter && job.status === 'delivered' && <button className="btn" disabled={busy} onClick={() => post('/invoice', {}, 'Invoice made')}>Make invoice</button>}
       {me.sandbox && !open && <button className="btn" disabled={busy} onClick={() => run(() => api('/sandbox/run-tasks', { json: {} }), 'Scheduled messages sent')}>Test: send scheduled messages now</button>}</div>
+    {cancelling && <Dialog title={`Cancel ${job.number}?`} onClose={() => setCancelling(false)}><div className="grid gap-4">
+      <p>The job leaves the board and cannot be reopened.{Number(job.paid) > 0 && <strong className="font-semibold"> The customer has paid {inr(job.paid)}. We will remind you to return it.</strong>}</p>
+      <button className="btn justify-self-start bg-stop-fill text-white" disabled={busy} onClick={async () => { if (await post('/move', { status: 'cancelled' }, 'Job cancelled') !== undefined) onClose() }}>Cancel the job</button></div></Dialog>}
   </div>
 }

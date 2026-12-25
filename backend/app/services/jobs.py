@@ -18,7 +18,7 @@ from ..models import (
 from . import documents, razorpay, storage, whatsapp
 from . import gst as tax
 from .nlp import normalize_phone
-from .security import cfg
+from .security import base_url
 from .tasks import enqueue, handler
 
 REVIEW_DELAY = timedelta(hours=2)
@@ -208,8 +208,8 @@ def capture_link(link_id: str, payment_id: str, amount: Decimal) -> Job | None:
     retire_links(job)
     excess = job.amount_paid if job.status == "cancelled" else job.amount_paid - job.total_amount
     if excess > 0:
-        db.add(Notification(kind="refund_due", title=f"Refund due on {job.job_number}", job_id=job.id,
-                            body=f"Customer paid {documents.inr(excess)} too much."))
+        _refund_due(job, excess, "The job is cancelled but the customer paid" if job.status == "cancelled"
+                    else "The customer paid too much:")
     customer = find(Customer, job.customer_id, "Customer")
     tail = "Paid in full." if job.balance_due == 0 else f"Balance {documents.inr(job.balance_due)}."
     whatsapp.send(customer.phone_whatsapp, f"Received {documents.inr(amount)} for {job.job_number}. {tail} Thank you!",
@@ -217,6 +217,11 @@ def capture_link(link_id: str, payment_id: str, amount: Decimal) -> Job | None:
     db.add(Notification(kind="payment", title=f"{documents.inr(amount)} received for {job.job_number}", job_id=job.id))
     finalize(job)
     return job
+
+
+def _refund_due(job: Job, amount: Decimal, why: str) -> None:
+    db.add(Notification(kind="refund_due", title=f"Refund due on {job.job_number}", job_id=job.id,
+                        body=f"{why} {documents.inr(amount)}. Return it to them."))
 
 
 def latest_artwork(job_id) -> ArtworkVersion | None:
@@ -245,6 +250,8 @@ def move_job(job: Job, status: str, *, machine=None, settlement: dict | None = N
     job.status = status
     if status == "cancelled":
         retire_links(job)
+        if job.amount_paid > 0:
+            _refund_due(job, job.amount_paid, "The job was cancelled after the customer paid")
     if status == "ready_pickup":
         _announce_ready(job)
     return job
@@ -365,7 +372,7 @@ def add_artwork(job: Job, data: bytes, filename: str, *, proof_source: bytes | N
 
 
 def proof_url(art: ArtworkVersion) -> str:
-    return f"{cfg().public_base_url}/proof/{art.approval_token}"
+    return f"{base_url()}/proof/{art.approval_token}"
 
 
 def convert_quote(quote: Quote, advance: bool = True) -> tuple[Job, Payment | None]:

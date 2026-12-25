@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { IndianRupee, Plus } from 'lucide-react'
-import { api, CATEGORIES, inr, type RateItem } from '../lib/api'
+import { api, CATEGORIES, GST_RATES, inr, type RateItem } from '../lib/api'
 import { Dialog, Empty, Field, formObject, Select, State, useAction } from '../components/ui'
 import { useMe } from '../components/Shell'
 
 const TYPES = { per_sqft: 'Per sq.ft', tiered_unit: 'Quantity slabs', sheet_laser: 'Sheet and laser time', custom_quote: 'Site visit first' }
+const oldRate = (i: Partial<RateItem>) => i.gst_percent !== undefined && !(Number(i.gst_percent) in GST_RATES)
 type Slab = { min: string; max: string; rate: string }
 
 const summary = (i: RateItem) => i.pricing_type === 'per_sqft' ? `${inr(Number(i.base_rate) * Number(i.multiplier))}/sq.ft, minimum ${Number(i.min_units)} sq.ft`
@@ -20,7 +21,7 @@ export default function RateCard() {
       <table className="stack w-full text-left"><tbody>{Object.entries(CATEGORIES).map(([c, label]) => { const rows = q.data?.filter(i => i.category === c) ?? []; return rows.length === 0 ? null : [
         <tr key={c}><th colSpan={5} className="px-2 pt-6 pb-2 text-[17px] font-semibold tracking-tight in-[tr:first-child]:pt-0 max-md:px-0">{label}</th></tr>,
         ...rows.map(i => <tr key={i.id} className={`border-t border-rule ${i.is_active ? '' : 'text-quiet'}`}><td className="p-2 font-medium">{i.name}{!i.is_active && <span className="pill ml-2 bg-fill text-quiet">Off</span>}</td><td data-label="Price" className="p-2 whitespace-pre-line">{summary(i)}</td>
-          <td data-label="Add-ons" className="p-2 text-quiet">{i.addons.map(a => a.name.replace(/_/g, ' ')).join(', ')}</td><td data-label="Tax" className="p-2 whitespace-nowrap">{me.tenant.charges_gst ? `${Number(i.gst_percent)}% GST` : 'No GST'}{i.hsn_code && <span className="block text-sm text-quiet">HSN/SAC {i.hsn_code}</span>}</td><td className="p-2 text-right">{owner && <button className="btn btn-plain" aria-label={`Edit ${i.name}`} onClick={() => setEdit(i)}>Edit</button>}</td></tr>)] })}</tbody></table></div></State>
+          <td data-label="Add-ons" className="p-2 text-quiet">{i.addons.map(a => a.name.replace(/_/g, ' ')).join(', ')}</td><td data-label="Tax" className="p-2 whitespace-nowrap">{me.tenant.charges_gst ? `${Number(i.gst_percent)}% GST` : 'No GST'}{i.hsn_code && <span className="block text-sm text-quiet">HSN/SAC {i.hsn_code}</span>}{me.tenant.charges_gst && oldRate(i) && <span className="pill ml-2 bg-stop-tint text-stop">Rate ended, update</span>}</td><td className="p-2 text-right">{owner && <button className="btn btn-plain" aria-label={`Edit ${i.name}`} onClick={() => setEdit(i)}>Edit</button>}</td></tr>)] })}</tbody></table></div></State>
     {edit && <Editor item={edit} onClose={() => setEdit(null)} />}</div>
 }
 
@@ -50,7 +51,7 @@ function Editor({ item, onClose }: { item: Partial<RateItem>; onClose: () => voi
       {s.slabs.map((b, j) => <div key={j} className="flex gap-2">{(['min', 'max', 'rate'] as const).map(k => <input key={k} aria-label={{ min: 'From', max: 'To', rate: 'Rate' }[k]} placeholder={{ min: 'From', max: 'To (blank = any)', rate: '₹ each' }[k]} type="number" step="any" className={mini} value={b[k]} onChange={e => setSizes(at(sizes, i, { slabs: at(s.slabs, j, { [k]: e.target.value }) }))} />)}</div>)}
       <button type="button" className="btn" onClick={() => setSizes(at(sizes, i, { slabs: [...s.slabs, { min: '', max: '', rate: '' }] }))}>Add slab</button></fieldset>)}
       <button type="button" className="btn" onClick={() => setSizes([...sizes, { size: '', slabs: [{ min: '1', max: '', rate: '' }] }])}>Add size</button></div>}
-    <Num n="setup_fee" l="Design / setup fee" v={item.setup_fee} /><Field label="GST"><Select name="gst_percent" options={{ 0: '0%', 5: '5%', 12: '12%', 18: '18%' }} defaultValue={String(Number(item.gst_percent ?? 18))} /></Field>
+    <Num n="setup_fee" l="Design / setup fee" v={item.setup_fee} /><Field label="GST" hint={oldRate(item) ? `${Number(item.gst_percent)}% has ended. Choose the new rate; your accountant can confirm it.` : undefined}><Select name="gst_percent" required empty={oldRate(item) ? 'Choose the new rate' : undefined} options={GST_RATES} defaultValue={oldRate(item) ? '' : String(Number(item.gst_percent ?? 18))} /></Field>
     <Field label="HSN or SAC code" hint="Printed on GST bills. Ask your accountant which code fits."><input className="field" name="hsn_code" inputMode="numeric" pattern="\d{4}(\d{2}){0,2}" title="4, 6 or 8 digits" defaultValue={item.hsn_code} /></Field>
     <fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-1 font-semibold">Add-ons</legend>{addons.map((a, i) => <div key={i} className="flex gap-2"><input aria-label="Add-on name" className={mini} value={a.name} onChange={e => setAddons(at(addons, i, { name: e.target.value }))} /><input aria-label="Add-on rate" type="number" step="any" className={mini} value={a.rate} onChange={e => setAddons(at(addons, i, { rate: e.target.value }))} />
       <Select aria-label="Charged per" options={{ piece: 'per piece', sqft: 'per sq.ft', job: 'per job' }} value={a.per} onChange={e => setAddons(at(addons, i, { per: e.target.value }))} /><button type="button" className="btn" onClick={() => setAddons(addons.filter((_, k) => k !== i))}>Remove</button></div>)}

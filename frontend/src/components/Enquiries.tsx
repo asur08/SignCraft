@@ -22,7 +22,7 @@ export function EnquiryStrip() {
 function EnquiryDialog({ e, onClose }: { e: Enquiry; onClose: () => void }) {
   const rates = useQuery({ queryKey: ['rates'], queryFn: () => api<RateItem[]>('/rate-card') })
   const [spec, setSpec] = useState<Record<string, string>>({
-    item_id: e.item_id ?? '', width: e.width ?? '', height: e.height ?? '', unit: e.unit || 'feet', size: e.size, quantity: String(e.quantity) })
+    item_id: e.item_id ?? '', width: e.width ?? '', height: e.height ?? '', unit: e.unit || 'feet', size: e.size, quantity: String(e.quantity), sheets: '1', minutes: '' })
   const [made, setMade] = useState<Quote | null>(null), { run, busy } = useAction()
   const items = (rates.data ?? []).filter(i => i.is_active && (!e.category || i.category === e.category))
   const item = items.find(i => i.id === spec.item_id)
@@ -52,10 +52,11 @@ function EnquiryDialog({ e, onClose }: { e: Enquiry; onClose: () => void }) {
         <Field label="Rate card item"><Select empty="Choose an item" value={spec.item_id} options={Object.fromEntries(items.map(i => [i.id, i.name]))} onChange={ev => setSpec({ ...spec, item_id: ev.target.value, size: '' })} /></Field>
         {item?.pricing_type === 'per_sqft' && <div className="grid grid-cols-3 gap-2">{num('width', 'Width')}{num('height', 'Height')}<Field label="Unit"><Select value={spec.unit} options={opt(['feet', 'inches', 'cm', 'mm'])} onChange={set('unit')} /></Field></div>}
         {sizes.length > 0 && <Field label="Size"><Select value={spec.size || sizes[0]} options={opt(sizes)} onChange={set('size')} /></Field>}
+        {item?.pricing_type === 'sheet_laser' && <div className="grid grid-cols-2 gap-2">{num('sheets', 'Sheets each')}{num('minutes', 'Laser minutes each')}</div>}
         {item && item.pricing_type !== 'custom_quote' && <Field label="Quantity"><input className="field" type="number" min={1} value={spec.quantity} onChange={set('quantity')} /></Field>}
         {item?.pricing_type === 'custom_quote' && <p className="rounded-md bg-stop-tint p-3 font-semibold text-stop">Needs a site visit. Call them and price it by hand.</p>}
         <div className="flex gap-2"><button className="btn" disabled={busy} onClick={close}>Close enquiry</button>
-          <button className="btn btn-main flex-1" disabled={busy || !item || item.pricing_type === 'custom_quote'} onClick={quote}>Make estimate</button></div>
+          <button className="btn btn-main flex-1" disabled={busy || !item || item.pricing_type === 'custom_quote' || (item.pricing_type === 'sheet_laser' && !spec.minutes)} onClick={quote}>Make estimate</button></div>
         <p className="text-sm text-quiet">The estimate is saved as a draft. Nothing goes to the customer until you tap Send.</p></div>}
     </div></Dialog>
 }

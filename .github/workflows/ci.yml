@@ -33,4 +33,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: docker build .
+      - run: docker build -t signcraft-app .
+      - name: The free demo starts, fills itself in and lets the demo login in
+        run: |
+          docker compose -f compose.demo.yml up -d --no-build
+          curl -sf --retry 40 --retry-delay 3 --retry-all-errors http://localhost:8000/api/health
+          curl -sf -c jar -H 'X-Requested-With: signcraft' -H 'Content-Type: application/json' \
+            -d '{"email":"owner@mcskochi.in","password":"Demo@1234"}' http://localhost:8000/api/auth/login
+          curl -sf -b jar http://localhost:8000/api/inbox | grep -q 'Biju Varma'
+      - if: failure()
+        run: docker compose -f compose.demo.yml logs

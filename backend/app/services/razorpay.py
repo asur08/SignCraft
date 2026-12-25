@@ -7,7 +7,7 @@ import httpx
 import segno
 
 from ..errors import AppError
-from .security import cfg, decrypt
+from .security import base_url, cfg, decrypt
 
 API = "https://api.razorpay.com/v1"
 
@@ -26,7 +26,7 @@ def create_link(tenant, job, customer, amount, reference: str) -> tuple[str, str
     """(link id, URL). Without live Razorpay keys the URL is our own UPI QR page."""
     if cfg().is_sandbox or not tenant.razorpay_key_id:
         link_id = f"plink_{secrets.token_urlsafe(18)}"
-        return link_id, f"{cfg().public_base_url}/pay/{link_id}"
+        return link_id, f"{base_url()}/pay/{link_id}"
     data = _post("/payment_links", tenant.razorpay_key_id, decrypt(tenant.razorpay_key_secret_encrypted), {
         "amount": int(amount * 100), "currency": "INR", "reference_id": reference,
         "description": f"{job.job_number} {job.title}"[:200],

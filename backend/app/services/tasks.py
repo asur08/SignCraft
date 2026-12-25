@@ -10,8 +10,13 @@ from ..models import BackgroundTask, utcnow
 
 log = logging.getLogger(__name__)
 HANDLERS: dict = {}
+GAVE_UP: dict = {}
 MAX_ATTEMPTS = 5
 LEASE = timedelta(minutes=5)
+
+
+class Permanent(Exception):
+    """Trying again cannot help, so the task fails at once."""
 
 
 def handler(kind: str):
@@ -19,6 +24,20 @@ def handler(kind: str):
         HANDLERS[kind] = fn
         return fn
     return register
+
+
+def gave_up(kind: str):
+    """Register what to do, inside the shop's scope, once a task has failed for good: fn(payload, error)."""
+    def register(fn):
+        GAVE_UP[kind] = fn
+        return fn
+    return register
+
+
+def _give_up(task: BackgroundTask) -> None:
+    task.status = "failed"
+    if fn := GAVE_UP.get(task.kind):
+        fn(task.payload_json, task.last_error)
 
 
 def enqueue(kind: str, payload: dict, delay: timedelta = timedelta()) -> BackgroundTask:
@@ -44,9 +63,10 @@ def run_due(tenant_id=None, include_future: bool = False, limit: int = 50) -> in
             task.attempts += 1
             task.run_at = utcnow() + LEASE
             if task.attempts > MAX_ATTEMPTS:
-                task.status = "failed"
                 task.last_error = task.last_error or "Worker stopped while running this task"
-                db.commit()
+                with tenant_scope(task.tenant_id):
+                    _give_up(task)
+                    db.commit()
                 continue
             claimed = (task.id, task.tenant_id, task.kind, dict(task.payload_json))
             db.commit()
@@ -65,12 +85,12 @@ def _execute(task_id, tenant_id, kind, payload):
             return
         except Exception as exc:
             db.rollback()
-            error = f"{type(exc).__name__}: {exc}"[:500]
+            error, hopeless = f"{type(exc).__name__}: {exc}"[:500], isinstance(exc, Permanent)
             log.exception("Task %s (%s) failed", task_id, kind)
         task = db.scalar(select(BackgroundTask).where(BackgroundTask.id == task_id))
         task.last_error = error
-        if task.attempts >= MAX_ATTEMPTS:
-            task.status = "failed"
+        if hopeless or task.attempts >= MAX_ATTEMPTS:
+            _give_up(task)
         else:
             task.run_at = utcnow() + timedelta(seconds=30 * 2 ** task.attempts)
         db.commit()
