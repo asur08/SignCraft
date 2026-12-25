@@ -19,12 +19,18 @@ Multi-tenant B2B SaaS for Indian print, signage, trophy, UV and laser studios.
 6. No tenant name, GSTIN, UPI ID, address or rate in code. Only `seed.py` may name a tenant.
 
 ## Business laws
-- Money is `Decimal`, rounded half-up to 2 places. `amount_paid` is always the sum of captured payments.
+- Money is `Decimal`, rounded half-up to 2 places. `amount_paid` is always captured payments less captured refunds.
+- Never delete or edit a payment. Void it with a reason (`void_payment`) or record a refund. Forms that save money or a job send a `request_key`, so a retry cannot save twice.
+- A bill is made once, at delivery, and never again. Money that comes later gets a receipt.
+- Editing a job or a customer's number goes through `edit_job`, `change_job_customer` or `change_phone`, which keep the history.
 - A job with artwork cannot go on machine unless the newest version is approved.
 - Approval records are append-only (a Postgres trigger enforces it).
 - `delivered` with a balance needs a recorded settlement mode.
 - GST rates live in `services/gst.py` (`RATES`): 0, 5 and 18. The 12% rate ended in September 2025; do not add it back.
 - The WhatsApp bot never prices laser work: staff enter the cutting minutes.
+- The bot sends a price by itself only for items with `instant_price`, for a visible phone number, up to `INSTANT_LIMIT`. Otherwise staff send the draft.
+- Only a clear yes (`is_yes`) or the estimate's own button makes an order. After a price, an order or a staff reply, anything unclear sets `needs_reply` and goes to a person; it never restarts the menu.
+- A chat address (`customer_phone` on sessions and messages) is a phone number or Meta's user ID. Check `is_phone` before treating it as a number, and never send a chat's messages to a number the customer only typed.
 - Webhooks verify signatures and are idempotent.
 
 ## Design rules

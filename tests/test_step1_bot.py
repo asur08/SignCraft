@@ -144,6 +144,7 @@ def test_price_waits_for_staff_unless_the_item_is_instant(mcs):
     p = "+919811100012"
     last = say(mcs, p, "Backlit flex 10 x 4 feet, 1 pcs, tomorrow")[-1]
     assert "Our team will check" in last["body"] and "₹" not in last["body"] and "10 x 4 feet" in last["body"]
+    assert "Needed: Backlit" not in last["body"]
     c = chat(mcs, p)
     assert c["needs_reply"] and c["quote"]["status"] == "draft"
     assert orders(mcs, p) == [] and "Order confirmed" not in say(mcs, p, "yes")[-1]["body"]

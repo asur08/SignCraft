@@ -174,6 +174,15 @@ def test_bill_never_changes_and_later_money_gets_a_receipt(mcs, new_job):
     assert mcs.get(f"/jobs/{j['id']}")["invoice"] == url
 
 
+def test_link_paid_after_the_bill_gets_a_receipt(mcs, new_job):
+    j = new_job(phone="9895220032")
+    mcs.post(f"/jobs/{j['id']}/move", {"status": "delivered", "settlement": {"mode": "credit"}})
+    link = mcs.post(f"/jobs/{j['id']}/payment-link", None, 201)
+    mcs.post("/sandbox/pay", {"link_id": link["link_id"]})
+    p = next(p for p in mcs.get(f"/jobs/{j['id']}")["payments"] if p["link_id"])
+    assert "Receipt" in pdf_text(mcs, p["receipt"]) and "5,500.00" in pdf_text(mcs, p["receipt"])
+
+
 def test_bill_date_is_the_day_it_was_made(tenants, mcs, new_job):
     from datetime import datetime, timezone
 

@@ -30,7 +30,7 @@ It prints a link ending in `trycloudflare.com`. Send that link to your customer.
 Keep this window open. Closing it (or Ctrl+C) switches the link off.
 
 ## What to show (5 minutes)
-1. **Quotes & WhatsApp Inbox:** open Biju's chat. The bot understood "Star flex venam" and sent a price by itself.
+1. **Quotes & WhatsApp Inbox:** open Biju's chat. The bot understood "Star flex venam" and sent a price by itself, because Star Flex is marked "Bot sends this price by itself" on the rate card. For other items it collects the details and you press **Send this price**.
 2. In the same screen, open **Test tools** and type a message as if you were a customer. Watch the bot answer.
 3. **Shop Floor Board:** open "Arts festival trophies" and tap **Client page**. This is what a customer sees to approve a design. Approve it, and the job moves by itself.
 4. Drag that job to **Ready for pickup**. The customer gets a message with a payment link for the balance.

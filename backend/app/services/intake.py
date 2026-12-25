@@ -1,7 +1,7 @@
 """WhatsApp sales receptionist: a small state machine over rule-based (optionally LLM-assisted) reading."""
 import re
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -235,7 +235,8 @@ def _count(data: dict) -> str:
 
 def _noted(item, data: dict) -> str:
     size = f"{data['width']} x {data['height']} {data['unit']}" if data.get("width") else data.get("size", "")
-    return "\n".join(v for v in (item.name, size, _count(data), f"Needed: {data['deadline']}") if v)
+    due = f"{datetime.fromisoformat(data['due_at']):%A %d %b, %I:%M %p}" if data.get("due_at") else data["deadline"]
+    return "\n".join(v for v in (item.name, size, _count(data), f"Needed: {due}") if v)
 
 
 def _send_quote(session, data: dict) -> None:
