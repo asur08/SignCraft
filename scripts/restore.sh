@@ -19,5 +19,5 @@ if [ -s "$src/files.tar" ]; then cat "$src/files.tar"; else tar -C "$files" -cf 
   "${compose[@]}" run --rm -T --no-deps app tar -C /app/storage -xf -
 sql "ALTER DATABASE signcraft RENAME TO before_restore_$stamp"
 sql "ALTER DATABASE restore_$stamp RENAME TO signcraft"
-"${compose[@]}" up -d --wait
+"${compose[@]}" up -d --wait app  # only the app was stopped
 echo "Restored. The replaced database is kept as before_restore_$stamp."
