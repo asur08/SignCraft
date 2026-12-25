@@ -31,6 +31,10 @@ export async function api<T = any>(
   return out.data
 }
 
+/** What a design or photo can be. iPhones make .heic; the server turns those into ordinary photos. */
+export const PICTURES = '.pdf,.png,.jpg,.jpeg,.heic,.heif'
+export const KEEPS = PICTURES + ',.webp,.ogg,.m4a,.mp3,.webm'
+
 export const inr = (v: string | number) =>
   '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: Number(v) % 1 ? 2 : 0, maximumFractionDigits: 2 })
 
@@ -86,6 +90,9 @@ export const STAGES = [
   { id: 'ready_pickup', label: 'Ready for pickup', color: 'var(--stage-ready)' },
 ] as const
 
+export const NOT_ON_BOARD: Record<string, string> = { delivered: 'Delivered', cancelled: 'Cancelled' }
+export const stageName = (s: string) => STAGES.find(x => x.id === s)?.label ?? NOT_ON_BOARD[s] ?? s
+
 export type Customer = {
   id: string
   name: string
@@ -108,6 +115,7 @@ export type Artwork = {
   proof_link: string
   proof_pdf: string
   thumb: string
+  can_repeat: boolean
   print_pdf: string
   print_svg: string
   approved_by: string
@@ -131,6 +139,7 @@ export type Payment = {
   voided_at: string | null
   voided_by: string
   void_reason: string
+  can_check: boolean
 }
 export type Job = {
   id: string
@@ -153,6 +162,9 @@ export type Job = {
   gst: string
   hsn_code: string
   ready_sent_at: string | null
+  contact_name: string
+  track_link: string
+  bill_gaps?: string[]
   cancelled_bills: { number: string; pdf: string; credit_number: string; credit_pdf: string; reason: string }[]
   files: { name: string; url: string; at: string; by: string }[]
   changes?: { at: string; by: string; changes: { what: string; from: string; to: string; why?: string }[] }[]
@@ -161,6 +173,9 @@ export type Job = {
   versions?: Artwork[]
   payments?: Payment[]
 }
+/** Who to speak to: the person named on this job, or the customer the phone number is saved for. */
+export const personOf = (j: Job) => j.contact_name || j.customer.name
+
 export type RateItem = {
   id: string
   category: string
@@ -192,6 +207,7 @@ export type Me = {
     locked: boolean
     past_due: boolean
     whatsapp_manual: boolean
+    state_code: string
   }
   sandbox: boolean
 }
@@ -249,6 +265,9 @@ export const STATES: Record<string, string> = {
   '38': 'Ladakh',
   '97': 'Other Territory',
 }
+/** By name, the shop's own state first. A list of pairs, because an object would sort these codes by number. */
+export const statesFor = (own?: string): [string, string][] =>
+  Object.entries(STATES).sort((a, b) => Number(b[0] === own) - Number(a[0] === own) || a[1].localeCompare(b[1]))
 export const day = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''
 export type Enquiry = {

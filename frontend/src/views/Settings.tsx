@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, day } from '../lib/api'
 import { Dialog, Field, formObject, Select, State, useAction } from '../components/ui'
@@ -21,7 +22,6 @@ const SHOP: [string, [string, string, string?][]][] = [
       ['email', 'Email', 'email'],
       ['address', 'Address'],
       ['shop_hours', 'Shop hours'],
-      ['logo_url', 'Logo link', 'url'],
       ['primary_color', 'Brand colour', 'color'],
     ],
   ],
@@ -64,10 +64,9 @@ const KEYS: [string, [string, string, boolean][]][] = [
 const SECTIONS = [
   ['shop', 'Your shop'],
   ['order', 'Order form'],
-  ['whatsapp', 'WhatsApp'],
-  ['razorpay', 'Razorpay'],
   ['staff', 'Staff'],
   ['plan', 'Plan'],
+  ['advanced', 'Advanced'],
 ]
 type User = { id: string; name: string; email: string; role: string; active: boolean; you: boolean }
 
@@ -76,7 +75,13 @@ export default function Settings() {
     users = useQuery({ queryKey: ['users'], queryFn: () => api('/users') })
   const { run, busy } = useAction(),
     s = q.data,
-    [sharing, setSharing] = useState(false)
+    [sharing, setSharing] = useState(false),
+    { hash } = useLocation(),
+    [advanced, setAdvanced] = useState(hash === '#advanced')
+  useEffect(() => {
+    if (hash === '#advanced') setAdvanced(true)
+    if (hash && s) document.getElementById(hash.slice(1))?.scrollIntoView()
+  }, [hash, !!s])
   const save = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const f = e.currentTarget,
@@ -92,7 +97,7 @@ export default function Settings() {
   }
   return (
     <div className="page ml-0 max-w-5xl">
-      <h1 className="mb-5">Agency settings</h1>
+      <h1 className="mb-5">Shop settings</h1>
       <State q={q}>
         {s && (
           <div className="grid items-start gap-6 md:grid-cols-[10rem_minmax(0,1fr)]">
@@ -101,6 +106,7 @@ export default function Settings() {
                 <a
                   key={id}
                   href={`#${id}`}
+                  onClick={() => id === 'advanced' && setAdvanced(true)}
                   className="flex min-h-11 items-center rounded-md px-3 font-medium whitespace-nowrap text-quiet transition-colors hover:bg-fill hover:text-ink"
                 >
                   {l}
@@ -110,6 +116,7 @@ export default function Settings() {
             <div className="grid min-w-0 gap-9">
               <form id="shop" className="scroll-mt-6" onSubmit={save}>
                 <h2 className="mb-3">Your shop</h2>
+                <Logo url={s.logo} />
                 {SHOP.map(([title, fields]) => (
                   <fieldset key={title} className="mb-6">
                     <legend className="mb-2 font-semibold">{title}</legend>
@@ -130,7 +137,7 @@ export default function Settings() {
                 ))}
                 <p className="-mt-3 max-w-prose text-sm text-quiet">
                   Not registered for GST? Leave GSTIN empty. Most shops with sales under ₹40 lakh a year don't need it.
-                  Quotes then add no GST and bills are plain bills.
+                  Estimates then add no GST and bills are plain bills.
                 </p>
                 <label className="mt-3 flex items-center gap-3">
                   <input type="checkbox" name="gst_composition" className="switch" defaultChecked={s.gst_composition} />
@@ -152,47 +159,6 @@ export default function Settings() {
                 </div>
                 {sharing && <ShareOrderForm onClose={() => setSharing(false)} />}
               </section>
-              {KEYS.map(([title, fields], i) => (
-                <form key={title} id={i ? 'razorpay' : 'whatsapp'} className="scroll-mt-6" onSubmit={save}>
-                  <h2 className="mb-1">{title}</h2>
-                  {!i && (
-                    <div className="panel mb-3 grid max-w-prose gap-2">
-                      <p>
-                        <strong className="font-semibold">You don't need these keys to start.</strong> Every message has
-                        a Send button that opens your own WhatsApp with the text ready.
-                      </p>
-                      <p className="text-quiet">
-                        For the bot to reply by itself, try it first on a second phone number. Keeping your present shop
-                        number needs help from a Meta partner.
-                      </p>
-                    </div>
-                  )}
-                  <p className="mb-3 text-sm break-all text-quiet">
-                    Webhook address: {title.startsWith('W') ? s.webhooks.whatsapp : s.webhooks.razorpay}
-                  </p>
-                  <div className="group-list">
-                    {fields.map(([k, l, secret]) => (
-                      <Field key={k} label={l} className="row">
-                        {secret ? (
-                          <input
-                            className="field"
-                            type="password"
-                            name={k}
-                            autoComplete="off"
-                            placeholder={s.secrets[k] ? 'Saved. Type to replace.' : 'Not set'}
-                          />
-                        ) : (
-                          <input className="field" name={k} defaultValue={s[k]} />
-                        )}
-                      </Field>
-                    ))}
-                  </div>
-                  <button className="btn mt-4" disabled={busy}>
-                    Save {title} keys
-                  </button>
-                </form>
-              ))}
-              <Wording />
               <section id="staff" className="scroll-mt-6">
                 <h2 className="mb-3">Staff</h2>
                 <ul className="group-list mb-4">
@@ -236,18 +202,128 @@ export default function Settings() {
                 <h2 className="mb-3">SignCraft plan</h2>
                 <div className="panel flex flex-wrap items-center justify-between gap-3">
                   <p>
-                    You are on <strong className="font-semibold">{s.subscription_plan}</strong> ({s.subscription_status}
-                    ).
-                    {s.trial_ends_at &&
-                      ` The free trial ${new Date(s.trial_ends_at) > new Date() ? 'ends' : 'ended'} on ${day(s.trial_ends_at)}.`}
+                    {s.subscription_plan === 'paid'
+                      ? {
+                          active: 'Your plan is paid.',
+                          past_due: 'This month is not paid yet.',
+                          cancelled: 'Your plan has stopped.',
+                        }[s.subscription_status as string]
+                      : s.trial_ends_at
+                        ? `Your free trial ${new Date(s.trial_ends_at) > new Date() ? 'ends' : 'ended'} on ${day(s.trial_ends_at)}.`
+                        : 'You are using SignCraft for free. There is no end date.'}
                   </p>
-                  <p className="text-quiet">To change your plan, contact us.</p>
+                  <p className="text-quiet">There is one plan, with everything in it. To pay or stop, contact us.</p>
                 </div>
+              </section>
+              <section id="advanced" className="scroll-mt-6">
+                <h2 className="mb-1">Advanced</h2>
+                <p className="mb-3 text-quiet">
+                  Only for connecting WhatsApp and Razorpay. SignCraft works without these.
+                </p>
+                <details
+                  className="grid gap-6"
+                  open={advanced}
+                  onToggle={e => setAdvanced((e.target as HTMLDetailsElement).open)}
+                >
+                  <summary className="min-h-11 py-2.5 font-semibold">Connection keys</summary>
+                  <div className="mt-3 grid gap-8">
+                    {KEYS.map(([title, fields], i) => (
+                      <form key={title} id={i ? 'razorpay' : 'whatsapp'} className="scroll-mt-6" onSubmit={save}>
+                        <h3 className="mb-1">{title}</h3>
+                        {!i && (
+                          <div className="panel mb-3 grid max-w-prose gap-2">
+                            <p>
+                              <strong className="font-semibold">You don't need these keys to start.</strong> Every
+                              message has a Send button that opens your own WhatsApp with the text ready.
+                            </p>
+                            <p className="text-quiet">
+                              For the bot to reply by itself, try it first on a second phone number. Keeping your
+                              present shop number needs help from a Meta partner.
+                            </p>
+                          </div>
+                        )}
+                        <p className="mb-3 text-sm break-all text-quiet">
+                          Webhook address: {title.startsWith('W') ? s.webhooks.whatsapp : s.webhooks.razorpay}
+                        </p>
+                        <div className="group-list">
+                          {fields.map(([k, l, secret]) => (
+                            <Field key={k} label={l} className="row">
+                              {secret ? (
+                                <input
+                                  className="field"
+                                  type="password"
+                                  name={k}
+                                  autoComplete="off"
+                                  placeholder={s.secrets[k] ? 'Saved. Type to replace.' : 'Not set'}
+                                />
+                              ) : (
+                                <input className="field" name={k} defaultValue={s[k]} />
+                              )}
+                            </Field>
+                          ))}
+                        </div>
+                        <button className="btn mt-4" disabled={busy}>
+                          Save {title} keys
+                        </button>
+                      </form>
+                    ))}
+                    <Wording />
+                  </div>
+                </details>
               </section>
             </div>
           </div>
         )}
       </State>
+    </div>
+  )
+}
+
+/** Upload once; it shows on customer pages, estimates and bills. */
+function Logo({ url }: { url: string }) {
+  const { run, busy } = useAction()
+  const upload = (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return run(() => api('/settings/logo', { form }), 'Logo saved. It shows on your pages, estimates and bills.')
+  }
+  return (
+    <div className="panel mb-6 flex flex-wrap items-center gap-4">
+      {url ? (
+        <img
+          src={url}
+          alt="Your logo"
+          className="h-16 max-w-40 rounded-md border border-rule bg-white object-contain p-1"
+        />
+      ) : (
+        <p className="min-w-0 flex-1 basis-52">Add your logo. Customers see it on every page, estimate and bill.</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <label className="btn cursor-pointer focus-within:outline-3 focus-within:outline-accent">
+          {url ? 'Change logo' : 'Upload logo'}
+          <input
+            type="file"
+            className="sr-only"
+            accept=".png,.jpg,.jpeg,.webp"
+            disabled={busy}
+            onChange={e => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (f) upload(f)
+            }}
+          />
+        </label>
+        {url && (
+          <button
+            type="button"
+            className="btn btn-plain"
+            disabled={busy}
+            onClick={() => run(() => api('/settings/logo', { method: 'DELETE' }), 'Logo removed')}
+          >
+            Remove
+          </button>
+        )}
+      </div>
     </div>
   )
 }

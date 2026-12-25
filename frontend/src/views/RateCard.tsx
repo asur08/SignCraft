@@ -1,18 +1,41 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { IndianRupee, Plus } from 'lucide-react'
+import { IndianRupee, Plus, X } from 'lucide-react'
 import { api, CATEGORIES, GST_RATES, inr, type RateItem } from '../lib/api'
 import { Dialog, Empty, Field, formObject, Select, State, useAction } from '../components/ui'
 import { useMe } from '../components/Shell'
 
 const TYPES = {
   per_sqft: 'Per sq.ft',
-  tiered_unit: 'Quantity slabs',
+  tiered_unit: 'Price by quantity',
   sheet_laser: 'Sheet and laser time',
   custom_quote: 'Site visit first',
 }
 const oldRate = (i: Partial<RateItem>) => i.gst_percent !== undefined && !(Number(i.gst_percent) in GST_RATES)
-type Slab = { min: string; max: string; rate: string }
+
+/** Prices by size and quantity as one table: sizes go down, "from this many pieces" goes across. */
+type Grid = { from: string[]; sizes: { size: string; rates: string[] }[] }
+const bySize = (t: Record<string, any[]>) =>
+  Object.entries(t).sort((a, b) => (parseFloat(a[0]) || 0) - (parseFloat(b[0]) || 0))
+function toGrid(tiers: Record<string, any[]>): Grid {
+  const from = [...new Set(Object.values(tiers).flatMap(t => t.map(s => Number(s.min))))].sort((a, b) => a - b)
+  const rate = (slabs: any[], n: number) => slabs.filter(s => Number(s.min) <= n).at(-1)?.rate ?? slabs[0]?.rate ?? ''
+  return {
+    from: from.map(String),
+    sizes: bySize(tiers).map(([size, slabs]) => ({ size, rates: from.map(n => String(rate(slabs, n))) })),
+  }
+}
+const fromGrid = (g: Grid) =>
+  Object.fromEntries(
+    g.sizes.map(s => [
+      s.size,
+      g.from.map((min, i) => ({
+        min,
+        max: g.from[i + 1] ? String(Number(g.from[i + 1]) - 1) : '',
+        rate: s.rates[i] ?? '',
+      })),
+    ]),
+  )
 
 const summary = (i: RateItem) =>
   i.pricing_type === 'per_sqft'
@@ -28,9 +51,7 @@ const range = (x: any) => `${x.min}${x.max ? '–' + x.max : '+'} pcs`
 /** Slab prices read as a small grid: sizes down, quantities across. */
 function Price({ i }: { i: RateItem }) {
   if (i.pricing_type !== 'tiered_unit') return <>{summary(i)}</>
-  const sizes = Object.entries(i.tiers as Record<string, any[]>).sort(
-    (a, b) => (parseFloat(a[0]) || 0) - (parseFloat(b[0]) || 0),
-  )
+  const sizes = bySize(i.tiers)
   return (
     <span className="grid gap-1">
       {sizes.map(([size, slabs], n) => (
@@ -59,7 +80,7 @@ export default function RateCard() {
   return (
     <div className="page">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h1>Rate card and add-ons</h1>
+        <h1>Rate card</h1>
         {owner && (
           <button className="btn btn-main" onClick={() => setEdit({})}>
             <Plus size={18} />
@@ -171,13 +192,10 @@ export default function RateCard() {
 function Editor({ item, onClose }: { item: Partial<RateItem>; onClose: () => void }) {
   const [type, setType] = useState(item.pricing_type ?? 'per_sqft'),
     { run, busy } = useAction()
-  const [sizes, setSizes] = useState<{ size: string; slabs: Slab[] }[]>(() =>
+  const [grid, setGrid] = useState<Grid>(() =>
     item.pricing_type === 'tiered_unit'
-      ? Object.entries(item.tiers as Record<string, any[]>).map(([size, t]) => ({
-          size,
-          slabs: t.map(s => ({ min: String(s.min), max: s.max ? String(s.max) : '', rate: String(s.rate) })),
-        }))
-      : [{ size: 'Standard', slabs: [{ min: '1', max: '', rate: '' }] }],
+      ? toGrid(item.tiers)
+      : { from: ['1', '11', '51'], sizes: [{ size: 'Standard', rates: ['', '', ''] }] },
   )
   const [thick, setThick] = useState<[string, string][]>(() =>
     item.pricing_type === 'sheet_laser'
@@ -191,7 +209,7 @@ function Editor({ item, onClose }: { item: Partial<RateItem>; onClose: () => voi
     const d = formObject(e.currentTarget)
     const tiers =
       type === 'tiered_unit'
-        ? Object.fromEntries(sizes.map(s => [s.size, s.slabs]))
+        ? fromGrid(grid)
         : type === 'sheet_laser'
           ? { thickness_rates: Object.fromEntries(thick) }
           : {}
@@ -262,50 +280,7 @@ function Editor({ item, onClose }: { item: Partial<RateItem>; onClose: () => voi
             </fieldset>
           </>
         )}
-        {type === 'tiered_unit' && (
-          <div className="grid gap-4 sm:col-span-2">
-            {sizes.map((s, i) => (
-              <fieldset key={i} className="grid gap-2 rounded-lg bg-bench p-3">
-                <input
-                  aria-label="Size"
-                  className={mini}
-                  value={s.size}
-                  onChange={e => setSizes(at(sizes, i, { size: e.target.value }))}
-                />
-                {s.slabs.map((b, j) => (
-                  <div key={j} className="flex gap-2">
-                    {(['min', 'max', 'rate'] as const).map(k => (
-                      <input
-                        key={k}
-                        aria-label={{ min: 'From', max: 'To', rate: 'Rate' }[k]}
-                        placeholder={{ min: 'From', max: 'To (blank = any)', rate: '₹ each' }[k]}
-                        type="number"
-                        step="any"
-                        className={mini}
-                        value={b[k]}
-                        onChange={e => setSizes(at(sizes, i, { slabs: at(s.slabs, j, { [k]: e.target.value }) }))}
-                      />
-                    ))}
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setSizes(at(sizes, i, { slabs: [...s.slabs, { min: '', max: '', rate: '' }] }))}
-                >
-                  Add slab
-                </button>
-              </fieldset>
-            ))}
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setSizes([...sizes, { size: '', slabs: [{ min: '1', max: '', rate: '' }] }])}
-            >
-              Add size
-            </button>
-          </div>
-        )}
+        {type === 'tiered_unit' && <PriceTable grid={grid} set={setGrid} />}
         <Num n="setup_fee" l="Design / setup fee" v={item.setup_fee} />
         <Field
           label="GST"
@@ -353,7 +328,7 @@ function Editor({ item, onClose }: { item: Partial<RateItem>; onClose: () => voi
               />
               <Select
                 aria-label="Charged per"
-                options={{ piece: 'per piece', sqft: 'per sq.ft', job: 'per job' }}
+                options={{ piece: 'per piece', sqft: 'per sq.ft', foot: 'per foot of edge', job: 'per job' }}
                 value={a.per}
                 onChange={e => setAddons(at(addons, i, { per: e.target.value }))}
               />
@@ -414,6 +389,126 @@ function Editor({ item, onClose }: { item: Partial<RateItem>; onClose: () => voi
         </div>
       </form>
     </Dialog>
+  )
+}
+function PriceTable({ grid, set }: { grid: Grid; set: (g: Grid) => void }) {
+  const put = <T,>(l: T[], i: number, x: T) => l.map((y, k) => (k === i ? x : y))
+  const without = <T,>(l: T[], i: number) => l.filter((_, k) => k !== i)
+  const box = 'field min-w-0 px-2 text-right tabular-nums'
+  return (
+    <fieldset className="grid min-w-0 gap-3 sm:col-span-2">
+      <legend className="mb-1 font-semibold">Price of one piece</legend>
+      <div className="overflow-x-auto">
+        <table className="w-full border-separate border-spacing-1 text-left">
+          <thead>
+            <tr>
+              <th className="min-w-28 align-bottom">Size</th>
+              {grid.from.map((n, i) => (
+                <th key={i} className="min-w-24 text-right">
+                  <label className="grid gap-1">
+                    Pieces, from
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      className={box}
+                      value={n}
+                      onChange={e => set({ ...grid, from: put(grid.from, i, e.target.value) })}
+                    />
+                  </label>
+                </th>
+              ))}
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {grid.sizes.map((s, r) => (
+              <tr key={r}>
+                <td>
+                  <input
+                    aria-label={`Size, row ${r + 1}`}
+                    className="field min-w-0 px-2"
+                    required
+                    value={s.size}
+                    onChange={e => set({ ...grid, sizes: put(grid.sizes, r, { ...s, size: e.target.value }) })}
+                  />
+                </td>
+                {grid.from.map((n, i) => (
+                  <td key={i}>
+                    <input
+                      aria-label={`${s.size || 'Size'}, price from ${n} pieces`}
+                      placeholder="₹"
+                      type="number"
+                      min={0}
+                      step="any"
+                      required
+                      className={box}
+                      value={s.rates[i] ?? ''}
+                      onChange={e =>
+                        set({
+                          ...grid,
+                          sizes: put(grid.sizes, r, {
+                            ...s,
+                            rates: grid.from.map((_, k) => (k === i ? e.target.value : (s.rates[k] ?? ''))),
+                          }),
+                        })
+                      }
+                    />
+                  </td>
+                ))}
+                <td>
+                  {grid.sizes.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-icon"
+                      aria-label={`Remove ${s.size || 'this size'}`}
+                      onClick={() => set({ ...grid, sizes: without(grid.sizes, r) })}
+                    >
+                      <X size={18} />
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="btn"
+          onClick={() => set({ ...grid, sizes: [...grid.sizes, { size: '', rates: grid.from.map(() => '') }] })}
+        >
+          Add size
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() =>
+            set({
+              from: [...grid.from, ''],
+              sizes: grid.sizes.map(s => ({ ...s, rates: [...s.rates, ''] })),
+            })
+          }
+        >
+          Add quantity
+        </button>
+        {grid.from.length > 1 && (
+          <button
+            type="button"
+            className="btn btn-plain"
+            onClick={() =>
+              set({
+                from: grid.from.slice(0, -1),
+                sizes: grid.sizes.map(s => ({ ...s, rates: s.rates.slice(0, grid.from.length - 1) })),
+              })
+            }
+          >
+            Remove last quantity
+          </button>
+        )}
+      </div>
+    </fieldset>
   )
 }
 const Num = ({ n, l, v }: { n: string; l: string; v?: string }) => (

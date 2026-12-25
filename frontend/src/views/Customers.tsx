@@ -1,18 +1,20 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Users } from 'lucide-react'
-import { api, inr, localInput, STAGES, STATES, tel, type Customer, type Job } from '../lib/api'
+import { api, inr, localInput, stageName, statesFor, tel, type Customer, type Job } from '../lib/api'
 import DeliverDialog from '../components/DeliverDialog'
 import JobDrawer from '../components/JobDrawer'
-import { Dialog, Empty, Field, formObject, Select, State, useAction } from '../components/ui'
+import NewJob from '../components/NewJob'
+import { useMe } from '../components/Shell'
+import { Dialog, Empty, Field, formObject, Select, State, useAction, usePages, useSettled } from '../components/ui'
 
 export default function Customers() {
-  const q = useQuery({ queryKey: ['customers'], queryFn: () => api<Customer[]>('/customers') }),
-    [open, setOpen] = useState(''),
-    [find, setFind] = useState('')
-  const rows =
-    q.data?.filter(c => `${c.name} ${c.company_name} ${c.phone}`.toLowerCase().includes(find.toLowerCase())) ?? []
-  const owed = q.data?.reduce((s, c) => s + Number(c.outstanding), 0) ?? 0
+  const [open, setOpen] = useState(''),
+    [find, setFind] = useState(''),
+    words = useSettled(find.trim())
+  const { q, rows, more } = usePages<Customer>(['customers'], `/customers?search=${encodeURIComponent(words)}`)
+  const total = useQuery({ queryKey: ['customers', 'owed'], queryFn: () => api<{ total: string }>('/customers/owed') }),
+    owed = Number(total.data?.total ?? 0)
   return (
     <div className="page">
       <header className="mb-4 flex flex-wrap items-end justify-between gap-4">
@@ -35,9 +37,9 @@ export default function Customers() {
         <div className="panel @container">
           {!rows.length ? (
             <Empty icon={Users}>
-              {find
+              {words
                 ? 'No customers match. Try another name or number.'
-                : 'Customers appear here after their first job or quote.'}
+                : 'Customers appear here after their first job or estimate.'}
             </Empty>
           ) : (
             <table className="stack w-full text-left">
@@ -82,6 +84,7 @@ export default function Customers() {
               </tbody>
             </table>
           )}
+          {more}
         </div>
       </State>
       {open && <Detail id={open} onClose={() => setOpen('')} />}
@@ -110,8 +113,8 @@ function Today() {
         </summary>
         <ul className="divide-y divide-rule text-sm">
           {list.map(j => (
-            <li key={j.id} className="flex justify-between gap-3 py-1.5">
-              <a className="link" href={`/?job=${j.id}`}>
+            <li key={j.id} className="flex items-center justify-between gap-3">
+              <a className="link inline-flex min-h-11 items-center" href={`/?job=${j.id}`}>
                 {j.number} {j.title}, {j.customer}
               </a>
               {Number(j.balance) > 0 && <span className="shrink-0 font-semibold text-stop">{inr(j.balance)}</span>}
@@ -171,7 +174,9 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
     }),
     { run, busy } = useAction(),
     c = q.data
+  const own = useMe().tenant.state_code
   const [job, setJob] = useState(''),
+    [again, setAgain] = useState<Job | null>(null),
     [delivering, setDelivering] = useState<Job | null>(null)
   return (
     <>
@@ -207,7 +212,12 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
                   <textarea className="field" name="address" rows={2} defaultValue={c.address} />
                 </Field>
                 <Field label="State" hint="For the place of supply on GST bills. A GSTIN decides it when there is one.">
-                  <Select name="state_code" empty="Same as our shop" options={STATES} defaultValue={c.state_code} />
+                  <Select
+                    name="state_code"
+                    empty="Same as our shop"
+                    options={statesFor(own)}
+                    defaultValue={c.state_code}
+                  />
                 </Field>
                 <button className="btn sm:col-span-2" disabled={busy}>
                   Save customer
@@ -234,6 +244,13 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-2">
+                        <button
+                          className="btn btn-plain px-2"
+                          aria-label={`Order ${j.number} again`}
+                          onClick={() => setAgain(j)}
+                        >
+                          Order again
+                        </button>
                         {j.invoice && (
                           <a className="btn btn-plain px-2" href={j.invoice} target="_blank" rel="noreferrer">
                             Bill
@@ -255,11 +272,9 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
           )}
         </State>
       </Dialog>
-      {job && <JobDrawer id={job} onClose={() => setJob('')} onDeliver={setDelivering} />}
+      {job && <JobDrawer id={job} onClose={() => setJob('')} onDeliver={setDelivering} onAgain={setAgain} />}
+      {again && <NewJob copy={again} onClose={() => setAgain(null)} />}
       {delivering && <DeliverDialog job={delivering} onClose={() => setDelivering(null)} />}
     </>
   )
 }
-
-const stageName = (s: string) =>
-  STAGES.find(x => x.id === s)?.label ?? { delivered: 'Delivered', cancelled: 'Cancelled' }[s] ?? s

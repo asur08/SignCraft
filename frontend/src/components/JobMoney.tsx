@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { api, inr, MODES, newKey, when, type Job, type Payment } from '../lib/api'
-import { Dialog, Field, formObject, Select, useAction } from './ui'
+import { CopyButton, Dialog, Field, formObject, Select, State, useAction } from './ui'
+import SendMessage from './SendMessage'
 import { useMe } from './Shell'
 
 /** Balance, payments, and what to do when one was typed wrong. Entries are never deleted. */
@@ -9,7 +11,9 @@ export default function JobMoney({ job, counter }: { job: Job; counter: boolean 
     me = useMe()
   const [key, setKey] = useState(newKey),
     [wrong, setWrong] = useState<Payment | null>(null),
-    [refunding, setRefunding] = useState(false)
+    [refunding, setRefunding] = useState(false),
+    [asking, setAsking] = useState(false),
+    [qr, setQr] = useState<Payment | null>(null)
   const owes = Number(job.balance) > 0,
     cancelled = job.status === 'cancelled'
   const receive = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -63,13 +67,15 @@ export default function JobMoney({ job, counter }: { job: Job; counter: boolean 
                 Receive payment
               </button>
             </form>
-            <button
-              className="btn btn-plain mt-1 -ml-4 -mb-2"
-              disabled={busy}
-              onClick={() => run(() => api(`/jobs/${job.id}/payment-link`, { json: {} }), 'UPI link ready')}
-            >
-              Make UPI link for {inr(job.balance)}
-            </button>
+            {!job.payments?.some(p => p.status === 'pending' && p.amount === job.balance) && (
+              <button
+                className="btn btn-plain mt-1 -mb-2 -ml-4"
+                disabled={busy}
+                onClick={() => run(() => api(`/jobs/${job.id}/payment-link`, { json: {} }), 'Payment link ready below')}
+              >
+                Make payment link for {inr(job.balance)}
+              </button>
+            )}
           </>
         )}
       </div>
@@ -81,7 +87,7 @@ export default function JobMoney({ job, counter }: { job: Job; counter: boolean 
                 {p.type === 'refund' && '−'}
                 {inr(p.amount)}
               </span>
-              <span>{p.mode === 'upi_link' ? 'UPI link' : MODES[p.mode]}</span>
+              <span>{p.mode === 'upi_link' ? 'Payment link' : MODES[p.mode]}</span>
               <span className="text-quiet">{said(p)}</span>
               {p.status === 'pending' && (
                 <>
@@ -102,12 +108,9 @@ export default function JobMoney({ job, counter }: { job: Job; counter: boolean 
                       Received
                     </button>
                   )}
-                  <a className="link" href={p.link} target="_blank" rel="noreferrer">
-                    Open link
-                  </a>
                   {me.sandbox && (
                     <button
-                      className="link"
+                      className="link min-h-11"
                       disabled={busy}
                       onClick={() =>
                         run(() => api('/sandbox/pay', { json: { link_id: p.link_id } }), 'Test payment received')
@@ -119,7 +122,12 @@ export default function JobMoney({ job, counter }: { job: Job; counter: boolean 
                 </>
               )}
               {p.receipt && (
-                <a className="link" href={p.receipt} target="_blank" rel="noreferrer">
+                <a
+                  className="link inline-flex min-h-11 items-center px-1"
+                  href={p.receipt}
+                  target="_blank"
+                  rel="noreferrer"
+                >
                   Receipt
                 </a>
               )}
@@ -133,6 +141,36 @@ export default function JobMoney({ job, counter }: { job: Job; counter: boolean 
                 </button>
               )}
             </div>
+            {p.status === 'pending' && counter && !cancelled && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {p.amount === job.balance && (
+                  <button className="btn px-3" onClick={() => setAsking(true)}>
+                    Send
+                  </button>
+                )}
+                <CopyButton text={p.link} />
+                <button className="btn px-3" onClick={() => setQr(p)}>
+                  Show QR
+                </button>
+                <a className="btn px-3" href={p.link} target="_blank" rel="noreferrer">
+                  Open
+                </a>
+                {p.can_check && (
+                  <button
+                    className="btn px-3"
+                    disabled={busy}
+                    onClick={() =>
+                      run(
+                        () => api(`/jobs/${job.id}/payments/${p.id}/check`, { json: {} }),
+                        'Asking Razorpay. If it was paid, it shows here in a minute.',
+                      )
+                    }
+                  >
+                    Check payment
+                  </button>
+                )}
+              </div>
+            )}
             {p.note &&
               (p.type === 'refund' ? (
                 <p className="text-sm text-quiet">Reason: {p.note}</p>
@@ -154,9 +192,42 @@ export default function JobMoney({ job, counter }: { job: Job; counter: boolean 
           Return money to the customer
         </button>
       )}
+      {asking && (
+        <SendMessage
+          title="Ask for the balance"
+          path={`/jobs/${job.id}/message/payment`}
+          onClose={() => setAsking(false)}
+        />
+      )}
+      {qr && <QrDialog job={job} p={qr} onClose={() => setQr(null)} />}
       {wrong && <Correct job={job} p={wrong} onClose={() => setWrong(null)} />}
       {refunding && <Refund job={job} onClose={() => setRefunding(false)} />}
     </section>
+  )
+}
+
+/** Held up at the counter: the customer's phone opens the payment page. */
+function QrDialog({ job, p, onClose }: { job: Job; p: Payment; onClose: () => void }) {
+  const q = useQuery({
+    queryKey: ['qr', p.id],
+    queryFn: () => api<{ qr_svg: string }>(`/jobs/${job.id}/payments/${p.id}/qr`),
+  })
+  return (
+    <Dialog title="Scan to pay" onClose={onClose}>
+      <State q={q}>
+        {q.data && (
+          <div className="grid justify-items-center gap-3 text-center">
+            <p className="text-5xl font-bold tabular-nums">{inr(p.amount)}</p>
+            <img
+              src={`data:image/svg+xml;utf8,${encodeURIComponent(q.data.qr_svg)}`}
+              alt="QR code of the payment page"
+              className="w-72 max-w-full rounded-lg bg-white p-3"
+            />
+            <p className="text-quiet">Any phone camera opens the payment page for {job.number}.</p>
+          </div>
+        )}
+      </State>
+    </Dialog>
   )
 }
 

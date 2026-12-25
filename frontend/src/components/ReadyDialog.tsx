@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { api, type Job } from '../lib/api'
+import { api, personOf, type Job } from '../lib/api'
 import { Dialog, State, useAction } from './ui'
 import { useMe } from './Shell'
 
@@ -12,6 +12,11 @@ export default function ReadyDialog({ job, onClose }: { job: Job; onClose: () =>
   })
   const { run, busy } = useAction(),
     manual = useMe().tenant.whatsapp_manual
+  const there = job.status === 'ready_pickup' // it came here without its message, for example from the machine screen
+  const tell = async () => {
+    const done = manual ? 'Send the message from the bar at the top.' : 'WhatsApp sent.'
+    if ((await run(() => api(`/jobs/${job.id}/ready-message`, { json: {} }), done)) !== undefined) onClose()
+  }
   const move = async (notify: boolean) => {
     const done = !notify
       ? 'Moved to Ready. No message sent.'
@@ -24,17 +29,25 @@ export default function ReadyDialog({ job, onClose }: { job: Job; onClose: () =>
       onClose()
   }
   return (
-    <Dialog title={`Tell ${job.customer.name} it is ready?`} onClose={onClose}>
+    <Dialog title={`Tell ${personOf(job)} it is ready?`} onClose={onClose}>
       <State q={q}>
         {q.data && (
           <div className="grid gap-4">
             <p className="rounded-lg bg-bench p-4 break-words whitespace-pre-line">{q.data.text}</p>
-            <button className="btn btn-main" disabled={busy} onClick={() => move(true)}>
-              {manual ? 'Move and get the message ready' : 'Send and move'}
-            </button>
-            <button className="btn" disabled={busy} onClick={() => move(false)}>
-              Move without message
-            </button>
+            {there ? (
+              <button className="btn btn-main" disabled={busy} onClick={tell}>
+                {manual ? 'Get the message ready' : 'Send on WhatsApp'}
+              </button>
+            ) : (
+              <>
+                <button className="btn btn-main" disabled={busy} onClick={() => move(true)}>
+                  {manual ? 'Move and get the message ready' : 'Send and move'}
+                </button>
+                <button className="btn" disabled={busy} onClick={() => move(false)}>
+                  Move without message
+                </button>
+              </>
+            )}
           </div>
         )}
       </State>

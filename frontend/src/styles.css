@@ -190,6 +190,10 @@
     border-color: var(--color-accent);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 30%, transparent);
   }
+  .field[aria-invalid='true'] {
+    background-color: var(--color-wait-tint);
+    border-color: var(--color-wait);
+  }
   .field::placeholder {
     color: var(--color-quiet);
     opacity: 1;

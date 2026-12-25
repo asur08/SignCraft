@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Copy, Pencil, Upload } from 'lucide-react'
-import { api, day, inr, MACHINES, STAGES, tel, when, type Job } from '../lib/api'
-import { Dialog, Field, formObject, Select, State, useAction, useToast } from './ui'
+import { ExternalLink, Pencil, RotateCw, Send, Upload } from 'lucide-react'
+import { api, day, inr, KEEPS, MACHINES, NOT_ON_BOARD, personOf, STAGES, tel, when, type Job } from '../lib/api'
+import { CopyButton, Dialog, Field, formObject, Select, State, useAction } from './ui'
 import { useMe } from './Shell'
 import EditJob, { History } from './EditJob'
 import ReadyDialog from './ReadyDialog'
+import NoProof from './NoProof'
+import SendMessage from './SendMessage'
 import JobMoney from './JobMoney'
 import { Approval, Deadline, Money } from '../views/Board'
 
@@ -13,12 +15,15 @@ export default function JobDrawer({
   id,
   onClose,
   onDeliver,
+  onAgain,
 }: {
   id: string
   onClose: () => void
   onDeliver: (j: Job) => void
+  onAgain?: (j: Job) => void
 }) {
-  const q = useQuery({ queryKey: ['job', id], queryFn: () => api<Job>(`/jobs/${id}`) })
+  // Someone else may be working on the same job, so an open one keeps itself fresh.
+  const q = useQuery({ queryKey: ['job', id], queryFn: () => api<Job>(`/jobs/${id}`), refetchInterval: 10000 })
   return (
     <Dialog side title={q.data ? `${q.data.number}` : 'Job'} onClose={onClose}>
       <State q={q}>
@@ -26,6 +31,13 @@ export default function JobDrawer({
           <Body
             job={q.data}
             onClose={onClose}
+            onAgain={
+              onAgain &&
+              (j => {
+                onClose()
+                onAgain(j)
+              })
+            }
             onDeliver={j => {
               onClose()
               onDeliver(j)
@@ -37,9 +49,27 @@ export default function JobDrawer({
   )
 }
 
-function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDeliver: (j: Job) => void }) {
+type Kind = 'track' | 'payment' | 'bill' | 'proof' | 'late'
+const WORDS: Record<Kind, string> = {
+  track: 'Send the order page',
+  payment: 'Ask for the balance',
+  bill: 'Send the bill',
+  proof: 'Remind about the proof',
+  late: 'Say it is running late',
+}
+
+function Body({
+  job,
+  onClose,
+  onDeliver,
+  onAgain,
+}: {
+  job: Job
+  onClose: () => void
+  onDeliver: (j: Job) => void
+  onAgain?: (j: Job) => void
+}) {
   const { run, busy } = useAction(),
-    toast = useToast(),
     me = useMe()
   const [editing, setEditing] = useState(false),
     [cancelling, setCancelling] = useState(false)
@@ -49,13 +79,19 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
   const [picked, setPicked] = useState<File | null>(null),
     [crediting, setCrediting] = useState(false)
   const [readying, setReadying] = useState(false),
-    [approving, setApproving] = useState(false)
+    [approving, setApproving] = useState(false),
+    [unproved, setUnproved] = useState(false),
+    [writing, setWriting] = useState<Kind | null>(null),
+    [gaps, setGaps] = useState(false)
+  const staff = me.user.role !== 'machine_operator'
   const toStage = (to: string) =>
     to === 'delivered'
       ? onDeliver(job)
       : to === 'ready_pickup' && !job.ready_sent_at
         ? setReadying(true)
-        : void post('/move', { status: to }, 'Job moved')
+        : to === 'proof_sent' && job.artwork?.status !== 'pending'
+          ? setUnproved(true)
+          : void post('/move', { status: to }, 'Job moved')
   const upload = async (proof: boolean) => {
     const form = new FormData()
     form.append('file', picked!)
@@ -67,20 +103,11 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
     if ((await run(() => api(`/jobs/${job.id}/${proof ? 'artwork' : 'files'}`, { form }), done)) !== undefined)
       setPicked(null)
   }
-  const copy = (t: string) =>
-    navigator.clipboard.writeText(t).then(
-      () => toast('Link copied'),
-      () => toast('Could not copy. Select the link and copy it.', true),
-    )
-  const stage = Object.fromEntries([
-    ...STAGES.map(s => [s.id, s.label]),
-    ...(open
-      ? []
-      : [
-          ['delivered', 'Delivered'],
-          ['cancelled', 'Cancelled'],
-        ]),
-  ])
+  const makeBill = async () => {
+    setGaps(false)
+    await post('/invoice', {}, 'Bill made')
+  }
+  const stage = { ...Object.fromEntries(STAGES.map(s => [s.id, s.label])), ...(open ? {} : NOT_ON_BOARD) }
 
   const at = STAGES.findIndex(s => s.id === job.status),
     next = at >= 0 ? STAGES[at + 1] : undefined
@@ -98,8 +125,11 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
           )}
         </div>
         <p className="mt-1 font-medium">
-          {job.customer.name}
+          {personOf(job)}
           {job.customer.company_name && `, ${job.customer.company_name}`}
+          {job.contact_name && (
+            <span className="block text-sm font-normal text-quiet">On {job.customer.name}'s number</span>
+          )}
         </p>
         <p className="text-quiet">
           <a className="link" href={`tel:${job.customer.phone}`}>
@@ -132,6 +162,15 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
           Move to “{next.label}”
         </button>
       )}
+      {job.status === 'ready_pickup' && !job.ready_sent_at && staff && (
+        <div className="-mt-3 rounded-lg bg-wait-tint p-4">
+          <p className="mb-2 font-semibold text-wait">The customer has not been told it is ready.</p>
+          <button className="btn" onClick={() => setReadying(true)}>
+            <Send size={16} />
+            Tell the customer
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Field label="Stage">
           <Select value={job.status} disabled={busy || !open} options={stage} onChange={e => toStage(e.target.value)} />
@@ -149,11 +188,34 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
 
       <JobMoney job={job} counter={counter} />
 
+      {staff && job.status !== 'cancelled' && (
+        <section>
+          <h3 className="mb-1">Order page for the customer</h3>
+          <p className="mb-3 text-quiet">One link that shows the stage, the proof, the balance and the bill.</p>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn px-3" onClick={() => setWriting('track')}>
+              <Send size={16} />
+              Send it
+            </button>
+            <CopyButton text={job.track_link} />
+            <a className="btn px-3" href={job.track_link} target="_blank" rel="noreferrer">
+              <ExternalLink size={16} />
+              See it
+            </a>
+            {open && job.due_at && +new Date(job.due_at) < Date.now() && job.status !== 'ready_pickup' && (
+              <button className="btn px-3" onClick={() => setWriting('late')}>
+                Say it is running late
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       <section>
         <h3 className="mb-3">Artwork</h3>
         <ul className="grid gap-3">
           {job.versions?.map(a => (
-            <li key={a.id} className="flex gap-4 rounded-lg bg-bench p-3">
+            <li key={a.id} className="flex gap-4 rounded-lg bg-bench p-3 max-sm:flex-col max-sm:gap-2">
               <img
                 src={a.thumb}
                 alt={`Proof v${a.version}`}
@@ -167,9 +229,11 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
                   v{a.version}
                   {a.is_bulk && `, ${a.rows} names`}.{' '}
                   {
-                    { pending: 'Waiting for client', approved: 'Approved', changes_requested: 'Changes requested' }[
-                      a.status
-                    ]
+                    {
+                      pending: 'Waiting for the customer',
+                      approved: 'Approved',
+                      changes_requested: 'Changes requested',
+                    }[a.status]
                   }
                 </p>
                 {a.approved_at && <p className="text-quiet">{when(a.approved_at)}</p>}
@@ -179,38 +243,45 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
                   </p>
                 )}
                 {a.feedback && <p className="text-stop">“{a.feedback}”</p>}
-                <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-                  <a className="link" href={a.proof_link} target="_blank" rel="noreferrer">
-                    Client page
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <a className="btn px-3" href={a.proof_link} target="_blank" rel="noreferrer">
+                    <ExternalLink size={16} />
+                    Customer's page
                   </a>
-                  <button className="link inline-flex items-center gap-1" onClick={() => copy(a.proof_link)}>
-                    <Copy size={14} />
-                    Copy link
-                  </button>
+                  <CopyButton text={a.proof_link} />
                   {a.print_pdf && (
-                    <a className="link" href={a.print_pdf} target="_blank" rel="noreferrer">
+                    <a className="btn px-3" href={a.print_pdf} target="_blank" rel="noreferrer">
                       Print PDF
                     </a>
                   )}
                   {a.print_svg && (
-                    <a className="link" href={a.print_svg}>
+                    <a className="btn px-3" href={a.print_svg}>
                       Layered SVG
                     </a>
                   )}
                   {a.attachment && (
-                    <a className="link" href={a.attachment}>
-                      Client file
+                    <a className="btn px-3" href={a.attachment}>
+                      Customer's file
                     </a>
                   )}
-                </p>
+                </div>
+                {a.status !== 'approved' && (a.print_pdf || a.print_svg) && (
+                  <p className="mt-1.5 font-semibold text-wait">Not approved yet. Do not print or cut from it.</p>
+                )}
               </div>
             </li>
           ))}
         </ul>
         {open && job.versions?.[0]?.status === 'pending' && me.user.role !== 'machine_operator' && (
-          <button className="btn mt-3 w-full" onClick={() => setApproving(true)}>
-            Customer approved by phone or in person
-          </button>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <button className="btn" onClick={() => setWriting('proof')}>
+              <Send size={16} />
+              Remind them
+            </button>
+            <button className="btn" onClick={() => setApproving(true)}>
+              They said yes by phone or here
+            </button>
+          </div>
         )}
         {open && (
           <label className="btn mt-3 w-full cursor-pointer focus-within:outline-3 focus-within:outline-accent">
@@ -219,7 +290,7 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
             <input
               type="file"
               className="sr-only"
-              accept=".pdf,.png,.jpg,.jpeg"
+              accept={KEEPS}
               disabled={busy}
               onChange={e => {
                 setPicked(e.target.files?.[0] ?? null)
@@ -229,10 +300,15 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
           </label>
         )}
         {job.files.length > 0 && (
-          <ul className="mt-3 text-sm">
+          <ul className="mt-3 divide-y divide-rule text-sm">
             {job.files.map(f => (
-              <li key={f.url}>
-                <a className="link" href={f.url} target="_blank" rel="noreferrer">
+              <li key={f.url} className="py-1">
+                <a
+                  className="link inline-flex min-h-11 items-center break-all"
+                  href={f.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
                   {f.name}
                 </a>{' '}
                 <span className="text-quiet">
@@ -253,9 +329,21 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
             Mark as delivered
           </button>
         )}
+        {staff && onAgain && (
+          <button className="btn" onClick={() => onAgain(job)}>
+            <RotateCw size={16} />
+            Order again
+          </button>
+        )}
         {counter && open && (
           <button className="btn btn-plain text-stop" onClick={() => setCancelling(true)}>
             Cancel this job
+          </button>
+        )}
+        {staff && job.invoice && (
+          <button className="btn" onClick={() => setWriting('bill')}>
+            <Send size={16} />
+            Send bill
           </button>
         )}
         {job.invoice ? (
@@ -267,7 +355,11 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
           counter &&
           job.status !== 'cancelled' &&
           Number(job.total) > 0 && (
-            <button className="btn" disabled={busy} onClick={() => post('/invoice', {}, 'Bill made')}>
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={() => (job.bill_gaps?.length ? setGaps(true) : makeBill())}
+            >
               Make bill
             </button>
           )
@@ -310,15 +402,18 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
           <div className="grid gap-3">
             <p className="break-words">{picked.name}</p>
             <p>
-              A proof goes to {job.customer.name} to approve
+              {isProof(picked.name) ? 'A proof goes' : 'Only pictures and PDFs can be a proof. A proof goes'} to{' '}
+              {personOf(job)} to approve
               {['ready_pickup', 'approved_production'].includes(job.status) && (
                 <strong className="font-semibold">, and this job moves back to “Proof sent”</strong>
               )}
               .
             </p>
-            <button className="btn btn-main" disabled={busy} onClick={() => upload(true)}>
-              Send it to the customer as a proof
-            </button>
+            {isProof(picked.name) && (
+              <button className="btn btn-main" disabled={busy} onClick={() => upload(true)}>
+                Send it to the customer as a proof
+              </button>
+            )}
             <button className="btn" disabled={busy} onClick={() => upload(false)}>
               Only keep it with the job
             </button>
@@ -381,6 +476,36 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
           </form>
         </Dialog>
       )}
+      {unproved && <NoProof job={job} onClose={() => setUnproved(false)} />}
+      {writing && (
+        <SendMessage
+          title={WORDS[writing]}
+          path={`/jobs/${job.id}/message/${writing}`}
+          onClose={() => setWriting(null)}
+        />
+      )}
+      {gaps && (
+        <Dialog title="Before you make the bill" onClose={() => setGaps(false)}>
+          <div className="grid gap-4">
+            <ul className="grid gap-2">
+              {job.bill_gaps?.map(g => (
+                <li key={g} className="rounded-md bg-wait-tint p-3 font-medium text-wait">
+                  {g}
+                </li>
+              ))}
+            </ul>
+            <p>A bill cannot be changed later, only cancelled. Fill these in on the customer or the job first.</p>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn" onClick={() => setGaps(false)}>
+                Go back and add it
+              </button>
+              <button className="btn btn-plain" disabled={busy} onClick={makeBill}>
+                Make the bill without it
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
       {editing && <EditJob job={job} onClose={() => setEditing(false)} />}
       {cancelling && (
         <Dialog title={`Cancel ${job.number}?`} onClose={() => setCancelling(false)}>
@@ -409,3 +534,5 @@ function Body({ job, onClose, onDeliver }: { job: Job; onClose: () => void; onDe
     </div>
   )
 }
+
+const isProof = (name: string) => /\.(pdf|png|jpe?g|hei[cf])$/i.test(name)

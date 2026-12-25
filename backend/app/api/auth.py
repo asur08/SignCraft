@@ -44,6 +44,7 @@ def me_json(user, tenant):
             "locked": locked(tenant),
             "past_due": tenant.subscription_status == "past_due",
             "whatsapp_manual": manual_mode(tenant),
+            "state_code": tax.shop_state(tenant),
         },
         "sandbox": cfg.is_sandbox and not cfg.is_prod,
     }

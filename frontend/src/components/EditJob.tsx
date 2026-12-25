@@ -5,7 +5,9 @@ import { useMe } from './Shell'
 
 export default function EditJob({ job, onClose }: { job: Job; onClose: () => void }) {
   const { run, busy } = useAction(),
-    gst = useMe().tenant.charges_gst
+    me = useMe(),
+    counter = ['owner', 'counter_staff'].includes(me.user.role),
+    gst = me.tenant.charges_gst && counter
   const [total, setTotal] = useState(String(Number(job.total))),
     [off, setOff] = useState('')
   const final = Math.max(Number(total || 0) - Number(off || 0), 0)
@@ -57,29 +59,33 @@ export default function EditJob({ job, onClose }: { job: Job; onClose: () => voi
         >
           <input className="field" name="phone" type="tel" defaultValue={was.phone} required />
         </Field>
-        <Field label={gst ? 'Total, with GST' : 'Total'}>
-          <input
-            className="field"
-            type="number"
-            min={0}
-            step="0.01"
-            value={total}
-            onChange={e => setTotal(e.target.value)}
-            required
-          />
-        </Field>
-        <Field label="Discount or round off">
-          <input
-            className="field"
-            type="number"
-            min={0}
-            step="0.01"
-            max={total}
-            value={off}
-            placeholder="0"
-            onChange={e => setOff(e.target.value)}
-          />
-        </Field>
+        {counter && (
+          <>
+            <Field label={gst ? 'Total, with GST' : 'Total'}>
+              <input
+                className="field"
+                type="number"
+                min={0}
+                step="0.01"
+                value={total}
+                onChange={e => setTotal(e.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Discount or round off">
+              <input
+                className="field"
+                type="number"
+                min={0}
+                step="0.01"
+                max={total}
+                value={off}
+                placeholder="0"
+                onChange={e => setOff(e.target.value)}
+              />
+            </Field>
+          </>
+        )}
         {gst && (
           <>
             <Field label="GST included">
@@ -97,10 +103,14 @@ export default function EditJob({ job, onClose }: { job: Job; onClose: () => voi
             </Field>
           </>
         )}
-        <p className="rounded-lg bg-bench p-4 tabular-nums sm:col-span-2">
-          New total <strong className="font-bold">{inr(final)}</strong>, balance{' '}
-          {inr(Math.max(final - Number(job.paid), 0))}
-        </p>
+        {counter ? (
+          <p className="rounded-lg bg-bench p-4 tabular-nums sm:col-span-2">
+            New total <strong className="font-bold">{inr(final)}</strong>, balance{' '}
+            {inr(Math.max(final - Number(job.paid), 0))}
+          </p>
+        ) : (
+          <p className="text-sm text-quiet sm:col-span-2">Only the owner or counter staff can change the price.</p>
+        )}
         <div className="sheet-foot sm:col-span-2">
           <button className="btn btn-main min-h-12 w-full" disabled={busy}>
             Save changes

@@ -133,8 +133,8 @@ def test_reset_link_works_once(app, anon):
     assert anon.get(f"/auth/reset/{token}")["name"]
     anon.post(f"/auth/reset/{token}", {"password": "short"}, 400)
     anon.post(f"/auth/reset/{token}", {"password": "a-longer-password"})
-    anon.post(f"/auth/reset/{token}", {"password": "a-longer-password"}, 400)
-    anon.get("/auth/reset/nonsense", 400)
+    anon.post(f"/auth/reset/{token}", {"password": "a-longer-password"}, 404)
+    anon.get("/auth/reset/nonsense", 404)
     old.get("/jobs", 401)  # every open session ends
     anon.post("/auth/login", {"email": "designer@mcskochi.in", "password": "a-longer-password"})
     with app.app_context(), system_scope():

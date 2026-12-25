@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { X, type LucideIcon } from 'lucide-react'
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import { Copy, X, type LucideIcon } from 'lucide-react'
+import { api, ApiError } from '../lib/api'
 
 const ToastCtx = createContext<(msg: string, bad?: boolean) => void>(() => {})
 export const useToast = () => useContext(ToastCtx)
@@ -126,11 +127,14 @@ export function Select({
   options,
   empty,
   ...p
-}: { options: Record<string, string>; empty?: string } & React.SelectHTMLAttributes<HTMLSelectElement>) {
+}: {
+  options: Record<string, string> | [string, string][]
+  empty?: string
+} & React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select className="field" {...p}>
       {empty !== undefined && <option value="">{empty}</option>}
-      {Object.entries(options).map(([k, v]) => (
+      {(Array.isArray(options) ? options : Object.entries(options)).map(([k, v]) => (
         <option key={k} value={k}>
           {v}
         </option>
@@ -178,20 +182,108 @@ export function State({
     )
   return <>{children}</>
 }
+/** Customer pages: a wrong or old link gets a plain sentence, and only a lost connection gets "Try again". */
+export function PublicState({
+  q,
+  gone,
+  children,
+}: {
+  q: { isLoading: boolean; error: unknown; refetch: () => void; data?: unknown }
+  gone?: string
+  children: ReactNode
+}) {
+  if (q.data === undefined && q.error instanceof ApiError && q.error.status === 404)
+    return (
+      <div role="alert" className="grid gap-2 p-6">
+        <h1>This link does not work</h1>
+        <p>{gone ?? 'It may be old, or a part of it is missing. Ask the shop for a new link.'}</p>
+        {!gone && (
+          <p lang="ml" className="text-quiet">
+            ഈ ലിങ്ക് പ്രവർത്തിക്കുന്നില്ല. കടയോട് പുതിയ ലിങ്ക് ചോദിക്കുക.
+          </p>
+        )}
+      </div>
+    )
+  return q.data !== undefined ? <>{children}</> : <State q={q}>{children}</State>
+}
+
+/** English first, Malayalam below it. */
+export const Two = ({ en, ml }: { en: ReactNode; ml: string }) => (
+  <>
+    {en}
+    <span lang="ml" className="block text-sm font-normal opacity-80">
+      {ml}
+    </span>
+  </>
+)
+
+export function useCopy() {
+  const toast = useToast()
+  return (words: string) =>
+    navigator.clipboard.writeText(words).then(
+      () => toast('Copied'),
+      () => toast('Could not copy. Select the words and copy them.', true),
+    )
+}
+
+export function CopyButton({ text, label = 'Copy link' }: { text: string; label?: string }) {
+  const copy = useCopy()
+  return (
+    <button type="button" className="btn px-3" onClick={() => copy(text)}>
+      <Copy size={16} />
+      {label}
+    </button>
+  )
+}
+
+/** Waits until typing stops, so a search asks the server once and not at every letter. */
+export function useSettled<T>(value: T, ms = 300): T {
+  const [settled, set] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => set(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return settled
+}
+
+const PAGE = 50
+/** A long list, fifty rows at a time. */
+export function usePages<T extends { id: string }>(key: unknown[], path: string, enabled = true) {
+  const q = useInfiniteQuery({
+    queryKey: [...key, path],
+    queryFn: ({ pageParam }) => api<T[]>(`${path}${path.includes('?') ? '&' : '?'}page=${pageParam}`),
+    initialPageParam: 1,
+    getNextPageParam: (last, all) => (last.length === PAGE ? all.length + 1 : undefined),
+    enabled,
+  })
+  // A row that moved between two fetches can come twice.
+  const rows = [...new Map((q.data?.pages.flat() ?? []).map(r => [r.id, r])).values()]
+  const more = q.hasNextPage ? (
+    <button className="btn mt-3 w-full" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
+      {q.isFetchingNextPage ? 'Loading' : 'Show more'}
+    </button>
+  ) : null
+  return { q, rows, more }
+}
 /** Customer-page header. The shop's own colour is a band, never behind text, so pale colours stay readable. */
 export function Brand({
   tenant,
   title,
   detail,
 }: {
-  tenant: { name: string; color: string }
+  tenant: { name: string; color: string; logo?: string }
   title: string
   detail: string
 }) {
   return (
     <header>
       <div className="h-3" style={{ background: tenant.color }} />
-      <p className="border-b border-rule px-4 py-3 text-lg leading-tight font-bold sm:px-6">{tenant.name}</p>
+      <p className="flex items-center gap-3 border-b border-rule px-4 py-3 text-lg leading-tight font-bold sm:px-6">
+        {tenant.logo && (
+          <img src={tenant.logo} alt="" className="h-12 max-w-32 shrink-0 rounded-sm bg-white object-contain p-1" />
+        )}
+        {tenant.name}
+      </p>
       <div className="px-4 py-4 sm:px-6">
         <h1>{title}</h1>
         <p className="mt-1 text-quiet">{detail}</p>

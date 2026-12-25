@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, STAGES } from '../lib/api'
-import { Field, formObject } from '../components/ui'
+import { Field, formObject, PublicState, useAction } from '../components/ui'
 import { Mark } from '../components/Shell'
 
 const SIGNS = ['New order', 'Designing', 'Proof sent', 'On the machine', 'Ready for pickup']
@@ -45,7 +45,7 @@ export default function Login() {
           <Mark size={40} />
           <span className="text-2xl font-bold">SignCraft</span>
         </div>
-        <h1 className="text-3xl">{signup ? 'Set up your studio' : 'Log in to your shop'}</h1>
+        <h1 className="text-3xl">{signup ? 'Set up your shop' : 'Log in to your shop'}</h1>
         <p className="mt-1 mb-7 text-lg text-quiet">From WhatsApp message to finished job.</p>
         <form onSubmit={submit} className="grid gap-5">
           {signup && (
@@ -80,20 +80,80 @@ export default function Login() {
             </p>
           )}
           <button className="btn btn-main min-h-12 text-lg" disabled={busy}>
-            {signup ? 'Create studio' : 'Log in'}
+            {signup ? 'Create shop' : 'Log in'}
           </button>
         </form>
+        {!signup && (
+          <details className="mt-3">
+            <summary className="min-h-11 py-2.5 font-medium text-accent">I forgot my password</summary>
+            <p>Staff: ask the shop owner. They can set a new password for you under Shop settings, Staff.</p>
+            <p className="mt-2">
+              Owner: contact SignCraft. We send you a private link where you choose a new password yourself.
+            </p>
+          </details>
+        )}
         <button
           type="button"
-          className="btn btn-plain mt-3 -ml-4"
+          className="btn btn-plain mt-1 -ml-4"
           onClick={() => {
             setSignup(!signup)
             setError('')
           }}
         >
-          {signup ? 'I already have an account' : 'New studio? Create an account'}
+          {signup ? 'I already have an account' : 'New shop? Create an account'}
         </button>
       </div>
+    </main>
+  )
+}
+
+/** Opened from a private one-time link. */
+export function Reset() {
+  const { token } = useParams(),
+    path = `/auth/reset/${token}`
+  const q = useQuery({ queryKey: ['reset', token], queryFn: () => api<{ name: string }>(path), staleTime: Infinity }),
+    { run, busy } = useAction(),
+    [done, setDone] = useState(false)
+  return (
+    <main className="mx-auto grid min-h-dvh w-full max-w-md content-center gap-6 px-5 py-10">
+      <div className="flex items-center gap-3">
+        <Mark size={40} />
+        <span className="text-2xl font-bold">SignCraft</span>
+      </div>
+      {done ? (
+        <div role="status" className="grid gap-4">
+          <h1>Your new password is saved</h1>
+          <p>Every phone and computer you were logged in on is now logged out.</p>
+          <Link className="btn btn-main justify-self-start" to="/login">
+            Log in
+          </Link>
+        </div>
+      ) : (
+        <PublicState q={q} gone="This link was already used or is too old. Ask for a new one.">
+          <h1>Hello {q.data?.name}, choose a new password</h1>
+          <form
+            className="grid gap-4"
+            onSubmit={async e => {
+              e.preventDefault()
+              if ((await run(() => api(path, { json: formObject(e.currentTarget) }))) !== undefined) setDone(true)
+            }}
+          >
+            <Field label="New password" hint="At least 10 characters">
+              <input
+                className="field"
+                name="password"
+                type="password"
+                minLength={10}
+                required
+                autoComplete="new-password"
+              />
+            </Field>
+            <button className="btn btn-main justify-self-start" disabled={busy}>
+              Save password
+            </button>
+          </form>
+        </PublicState>
+      )}
     </main>
   )
 }

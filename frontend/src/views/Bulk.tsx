@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { Download } from 'lucide-react'
 import { api, type Job } from '../lib/api'
-import { Field, useAction } from '../components/ui'
+import { useMe } from '../components/Shell'
+import { Field, useAction, useToast } from '../components/ui'
 
 type Row = Record<string, string>
 const form = (o: Record<string, string | Blob | undefined>) => {
@@ -14,7 +16,7 @@ const form = (o: Record<string, string | Blob | undefined>) => {
 export default function Bulk() {
   return (
     <div className="page">
-      <h1 className="mb-5">Bulk print and vector tools</h1>
+      <h1 className="mb-5">Bulk print and vector</h1>
       <div className="grid items-start gap-4 xl:grid-cols-[2fr_1fr]">
         <Merge />
         <Vector />
@@ -23,56 +25,107 @@ export default function Bulk() {
   )
 }
 
+type Info = { tags: string[]; width_mm: number; height_mm: number; size_unclear: boolean; fonts: string[] }
+const START = {
+  tpl: undefined as File | undefined,
+  info: undefined as Info | undefined,
+  text: '',
+  rows: [] as Row[],
+  skipped: [] as string[],
+  width: '',
+  o: { laser: true, nest: false, min_pt: '6', sheet_w: '600', sheet_h: '400', gap: '2', margin: '5', job_id: '' },
+}
+// Kept while the app is open, so a look at the board does not throw away a long list.
+let kept = START
+
 function Merge() {
-  const [tpl, setTpl] = useState<File>(),
-    [info, setInfo] = useState<{
-      tags: string[]
-      width_mm: number
-      height_mm: number
-      size_unclear: boolean
-      fonts: string[]
-    }>()
-  const [text, setText] = useState(''),
-    [rows, setRows] = useState<Row[]>([]),
-    [out, setOut] = useState<any>(),
-    [width, setWidth] = useState(''),
+  const [work, setWork] = useState(kept),
+    { tpl, info, text, rows, skipped, width, o } = work
+  const set = (p: Partial<typeof START>) =>
+    setWork(w => {
+      kept = { ...w, ...p }
+      return kept
+    })
+  const setRows = (rows: Row[]) => set({ rows }),
+    setO = (o: typeof START.o) => set({ o }),
+    setWidth = (width: string) => set({ width }),
+    setText = (text: string) => set({ text })
+  const [out, setOut] = useState<any>(),
     [making, setMaking] = useState(false),
-    [seconds, setSeconds] = useState(0)
+    [seconds, setSeconds] = useState(0),
+    result = useRef<HTMLDivElement>(null),
+    manual = useMe().tenant.whatsapp_manual,
+    toast = useToast(),
+    [params, setParams] = useSearchParams(),
+    from = params.get('from')
+  useEffect(() => {
+    if (out) result.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [out])
+  // "Order again" brings the last drawing and its list, to change the names in.
+  useEffect(() => {
+    if (!from) return
+    const job = params.get('job') ?? ''
+    setParams({}, { replace: true })
+    run(async () => {
+      const d = await api(`/jobs/${from}/design`)
+      const res = await fetch(d.file)
+      if (!res.ok) throw new Error('The last drawing could not be opened. Upload it again.')
+      const file = new File([await res.blob()], d.name),
+        i = await api<Info>('/bulk/template', { form: form({ template: file }) })
+      const text = (k: string) => String(d.options[k])
+      set({
+        ...START,
+        tpl: file,
+        info: i,
+        rows: d.rows,
+        width: d.options.width_mm ? text('width_mm') : i.size_unclear ? String(i.width_mm) : '',
+        o: {
+          laser: d.options.laser,
+          nest: d.options.nest,
+          min_pt: text('min_pt'),
+          sheet_w: text('sheet_w'),
+          sheet_h: text('sheet_h'),
+          gap: text('gap'),
+          margin: text('margin'),
+          job_id: job,
+        },
+      })
+      setOut(undefined)
+      toast(`The names from ${d.job} are here. Change what is new, then make the pieces.`)
+    })
+  }, [from])
   useEffect(() => {
     if (!making) return
     setSeconds(0)
     const t = setInterval(() => setSeconds(x => x + 1), 1000)
     return () => clearInterval(t)
   }, [making])
-  const [o, setO] = useState({
-    laser: true,
-    nest: false,
-    min_pt: '6',
-    sheet_w: '600',
-    sheet_h: '400',
-    gap: '2',
-    job_id: '',
-  })
   const { run, busy } = useAction()
   const jobs = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/jobs') })
   const pick = async (f?: File) => {
     if (!f) return
     setOut(undefined)
     const i = await run(() => api('/bulk/template', { form: form({ template: f }) }))
-    if (i) {
-      setTpl(f)
-      setInfo(i)
-      setWidth(i.size_unclear ? String(i.width_mm) : '')
-    }
+    if (i) set({ tpl: f, info: i, width: i.size_unclear ? String(i.width_mm) : '' })
   }
-  const load = async (p: Promise<{ rows: Row[] }>) => {
+  const load = async (p: Promise<{ rows: Row[]; skipped: string[] }>) => {
     const r = await run(() => p)
     if (r) {
-      setRows(r.rows)
+      set(r)
       setOut(undefined)
     }
   }
   const cols = [...new Set([...(info?.tags ?? []), ...rows.flatMap(Object.keys)])]
+  const rename = (was: string, now: string) =>
+    setRows(
+      rows.map(r => {
+        const { [was]: v, [now]: other, ...rest } = r
+        if (!now) return rest
+        return { ...rest, ...(v !== undefined && { [now]: v }), ...(other !== undefined && { [was]: other }) } // two columns swap
+      }),
+    )
+  const addBack = (line: string) =>
+    set({ rows: [...rows, { [info?.tags[0] ?? cols[0] ?? 'name']: line }], skipped: skipped.filter(s => s !== line) })
   const edit = (i: number, c: string, v: string) => setRows(rows.map((r, k) => (k === i ? { ...r, [c]: v } : r)))
   const go = async () => {
     setMaking(true)
@@ -90,9 +143,14 @@ function Merge() {
             sheet_w: o.sheet_w,
             sheet_h: o.sheet_h,
             gap: o.gap,
+            margin: o.margin,
           }),
         }),
-      o.job_id ? 'Files ready and proof sent on WhatsApp' : 'Files ready',
+      !o.job_id
+        ? 'Files ready'
+        : manual
+          ? 'Files ready. Send the proof from the bar at the top.'
+          : 'Files ready and proof sent on WhatsApp',
     )
     setMaking(false)
     if (r) setOut(r)
@@ -122,6 +180,7 @@ function Merge() {
           <p className="mt-3 font-medium">
             {info.width_mm} × {info.height_mm} mm.{' '}
             {info.tags.length ? `Tags: ${info.tags.join(', ')}` : 'No tags found. Add one, such as {{name}}.'}
+            {tpl && <span className="block text-sm font-normal break-all text-quiet">{tpl.name}</span>}
           </p>
         )}
         {info?.size_unclear && (
@@ -172,6 +231,29 @@ function Merge() {
             </button>
           </div>
         </div>
+        {skipped.length > 0 && (
+          <div role="status" className="mt-3 rounded-lg bg-wait-tint p-3">
+            <p className="font-semibold text-wait">
+              {skipped.length === 1 ? '1 line was' : `${skipped.length} lines were`} left out. Is one of them a name?
+            </p>
+            <ul className="mt-1 max-h-48 overflow-auto">
+              {skipped.map((l, i) => (
+                <li key={i} className="flex items-center justify-between gap-3">
+                  <span className="min-w-0 break-words">{l}</span>
+                  <button className="btn my-1 shrink-0 px-3" onClick={() => addBack(l)}>
+                    Add to the list
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {info && rows.length > 0 && info.tags.some(t => !rows.some(r => t in r)) && (
+          <p role="status" className="mt-3 rounded-lg bg-wait-tint p-3 font-medium text-wait">
+            The drawing asks for {info.tags.filter(t => !rows.some(r => t in r)).join(', ')}. Choose which column holds
+            it, at the top of the list.
+          </p>
+        )}
         {rows.length > 0 && (
           <div className="mt-3 max-h-80 overflow-auto rounded-lg border border-rule">
             <table className="w-full text-sm">
@@ -180,7 +262,7 @@ function Merge() {
                   <th className="p-2">#</th>
                   {cols.map(c => (
                     <th key={c} className="p-2">
-                      {c}
+                      <Column name={c} tags={info?.tags ?? []} used={cols} onPick={now => rename(c, now)} />
                     </th>
                   ))}
                   <th />
@@ -194,7 +276,7 @@ function Merge() {
                       <td key={c}>
                         <input
                           aria-label={`${c}, row ${i + 1}`}
-                          className="w-full min-w-28 bg-transparent p-2"
+                          className="min-h-11 w-full min-w-28 bg-transparent p-2"
                           value={r[c] ?? ''}
                           onChange={e => edit(i, c, e.target.value)}
                         />
@@ -219,7 +301,7 @@ function Merge() {
       <Step n={3} title="Output">
         <div className="grid gap-3 sm:grid-cols-2">
           <Check label="Laser colours (red cut, black engrave)" v={o.laser} on={v => setO({ ...o, laser: v })} />
-          <Check label="Nest on sheets" v={o.nest} on={v => setO({ ...o, nest: v })} />
+          <Check label="Fit many on one sheet" v={o.nest} on={v => setO({ ...o, nest: v })} />
           {num('min_pt', 'Smallest text (pt)')}
           <Field label="Attach to job">
             <select className="field" value={o.job_id} onChange={e => setO({ ...o, job_id: e.target.value })}>
@@ -258,7 +340,7 @@ function Merge() {
         </button>
       </div>
       {out && (
-        <div role="status" className="grid gap-5 rounded-lg bg-bench p-4 md:grid-cols-2">
+        <div ref={result} role="status" className="grid scroll-mt-4 gap-5 rounded-lg bg-bench p-4 md:grid-cols-2">
           <img src={out.preview} alt="Watermarked proof" className="w-full rounded-md bg-white" />
           <div>
             <p className="text-xl font-bold">
@@ -276,7 +358,7 @@ function Merge() {
                   ['pdf', 'Print PDF'],
                   ['svg', 'Layered SVG'],
                   ['zip', 'Separate files'],
-                  ['proof', 'Client proof'],
+                  ['proof', 'Proof with watermark'],
                 ] as const
               ).map(([k, l]) => (
                 <a key={k} className="btn" href={out[k]} download>
@@ -286,9 +368,14 @@ function Merge() {
               ))}
             </div>
             {out.artwork && (
-              <a className="link" href={out.artwork.proof_link} target="_blank" rel="noreferrer">
-                Open client approval page
-              </a>
+              <>
+                <p className="mb-2 font-semibold text-wait">
+                  Not approved yet. Do not print or cut before the customer says yes.
+                </p>
+                <a className="btn" href={out.artwork.proof_link} target="_blank" rel="noreferrer">
+                  Open the customer's page
+                </a>
+              </>
             )}
             {out.warnings.length > 0 && (
               <>
@@ -347,6 +434,38 @@ function ShopFont({ used }: { used: string[] }) {
         )}
       </div>
     </div>
+  )
+}
+
+/** Which tag of the drawing this column fills. */
+function Column({
+  name,
+  tags,
+  used,
+  onPick,
+}: {
+  name: string
+  tags: string[]
+  used: string[]
+  onPick: (now: string) => void
+}) {
+  const names = [...new Set([name, ...tags, 'name', 'rank', 'category', 'date', 'serial'])].filter(
+    n => n === name || !used.includes(n) || tags.includes(n),
+  )
+  return (
+    <select
+      aria-label={`Column ${name}`}
+      className="field min-w-28 py-1 text-sm font-semibold"
+      value={name}
+      onChange={e => onPick(e.target.value)}
+    >
+      {names.map(n => (
+        <option key={n} value={n}>
+          {n.replace(/_/g, ' ')}
+        </option>
+      ))}
+      <option value="">Remove this column</option>
+    </select>
   )
 }
 

@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { ArrowUp, ChevronLeft, FileText, MessageSquare, User } from 'lucide-react'
 import { api, GST_RATES, inr, MODES, tel, when, type Me, type Quote, type RateItem } from '../lib/api'
-import { Dialog, Empty, Field, formObject, Select, useAction } from '../components/ui'
+import SendMessage from '../components/SendMessage'
+import { Dialog, Empty, Field, formObject, Select, useAction, usePages, useSettled } from '../components/ui'
 import { useMe } from '../components/Shell'
 
+/** The person a price is for. `chat` is the conversation it came from, so the answer stays in it. */
+type Who = { customer_name: string; phone: string; chat?: string }
+
 export default function Quotes() {
+  const [who, setWho] = useState<Who | null>(null)
   return (
     <div className="page">
-      <h1 className="mb-5">Quotes and WhatsApp inbox</h1>
+      <h1 className="mb-5">Chats and estimates</h1>
       <div className="grid items-start gap-4 xl:grid-cols-[3fr_2fr]">
-        <Inbox />
-        <Calculator />
+        <Inbox onPrice={setWho} />
+        <Calculator key={who?.chat ?? ''} from={who} onDone={() => setWho(null)} />
       </div>
       <QuoteList />
     </div>
@@ -52,12 +58,19 @@ const nameOf = (s: Session) => s.name || (s.hidden_number ? 'Number hidden' : te
 const numberOf = (s: Session) =>
   !s.hidden_number ? tel(s.phone) : s.contact_phone ? tel(s.contact_phone) : 'Number hidden'
 
-function Inbox() {
+function Inbox({ onPrice }: { onPrice: (w: Who) => void }) {
   const me = useMe(),
     { run, busy } = useAction(),
     staff = me.user.role !== 'machine_operator'
   const list = useQuery({ queryKey: ['inbox'], queryFn: () => api<Session[]>('/inbox'), refetchInterval: 5000 })
-  const [phone, setPhone] = useState('')
+  // The open chat is in the address, so an alert can point at it.
+  const [params, setParams] = useSearchParams(),
+    phone = params.get('chat') ?? '',
+    setPhone = (v: string) => setParams(v ? { chat: v } : {}, { replace: true })
+  const price = (s: Session) => {
+    onPrice({ customer_name: s.name, phone: s.hidden_number ? s.contact_phone : s.phone, chat: s.phone })
+    setTimeout(() => document.getElementById('estimate')?.scrollIntoView({ behavior: 'smooth' }), 50)
+  }
   const thread = useQuery({
     queryKey: ['thread', phone],
     queryFn: () => api<Msg[]>(`/inbox/${encodeURIComponent(phone)}`),
@@ -115,7 +128,7 @@ function Inbox() {
             </div>
           ) : (
             <>
-              <div className="flex min-h-13 items-center gap-x-1 border-b border-rule px-4 py-1 max-md:pl-1">
+              <div className="flex min-h-13 flex-wrap items-center gap-x-1 gap-y-1 border-b border-rule px-4 py-1 max-md:pl-1">
                 <button
                   className="btn btn-icon md:hidden"
                   aria-label="Back to conversations"
@@ -123,10 +136,15 @@ function Inbox() {
                 >
                   <ChevronLeft size={22} />
                 </button>
-                <p className="min-w-0 flex-1 leading-tight font-bold break-words">
+                <p className="min-w-0 flex-1 basis-44 leading-tight font-bold break-words">
                   {chat ? nameOf(chat) : tel(phone)}
                   {chat?.name && <span className="block text-sm font-normal text-quiet">{numberOf(chat)}</span>}
                 </p>
+                {staff && chat && (
+                  <button className="btn px-3" onClick={() => price(chat)}>
+                    Make price
+                  </button>
+                )}
                 {staff && chat?.needs_reply && (
                   <button
                     className="btn px-3"
@@ -176,16 +194,42 @@ function Inbox() {
                             manual: ', not sent yet',
                             by_hand: ', sent by you',
                             not_sent: ', not sent',
+                            unsure: ', we are not sure it was sent',
                           }[m.status]
                         }
                       </span>
+                      {m.status === 'unsure' && (
+                        <div role="alert" className="mt-1.5 rounded-md bg-wait-tint px-2.5 py-2 text-sm text-wait">
+                          <p>WhatsApp did not answer. Did the customer get it?</p>
+                          <div className="mt-1.5 flex flex-wrap gap-2 text-ink">
+                            <button
+                              className="btn px-3"
+                              disabled={busy}
+                              onClick={() =>
+                                run(() => api(`/inbox/messages/${m.id}/arrived`, { json: {} }), 'Marked as sent')
+                              }
+                            >
+                              Yes, it arrived
+                            </button>
+                            <button
+                              className="btn px-3"
+                              disabled={busy}
+                              onClick={() =>
+                                run(() => api(`/inbox/messages/${m.id}/retry`, { json: {} }), 'Sending again')
+                              }
+                            >
+                              No, send again
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {m.error && (
                         <p role="alert" className="mt-1.5 rounded-md bg-stop-tint px-2.5 py-1.5 text-sm text-stop">
                           {mine ? 'Not delivered: ' : 'Problem: '}
                           {m.error}.
                           {m.status === 'failed' && (
                             <button
-                              className="ml-1 font-semibold underline"
+                              className="ml-1 inline-flex min-h-11 items-center font-semibold underline"
                               disabled={busy}
                               onClick={() =>
                                 run(() => api(`/inbox/messages/${m.id}/retry`, { json: {} }), 'Sending again')
@@ -335,7 +379,9 @@ const Avatar = ({ name }: { name: string }) => (
 
 const FRESH = { unit: 'feet', quantity: '1', addons: [] as string[] }
 
-function Calculator() {
+const PER: Record<string, string> = { piece: 'piece', sqft: 'sq.ft', foot: 'foot of edge', job: 'job' }
+
+function Calculator({ from, onDone }: { from: Who | null; onDone: () => void }) {
   const me = useMe(),
     gst = me.tenant.charges_gst
   const items = useQuery({ queryKey: ['rates'], queryFn: () => api<RateItem[]>('/rate-card') })
@@ -343,7 +389,7 @@ function Calculator() {
     [added, setAdded] = useState<{ label: string; line: any }[]>([])
   const [extra, setExtra] = useState(false),
     [discount, setDiscount] = useState(''),
-    [who, setWho] = useState({ customer_name: '', phone: '' })
+    [who, setWho] = useState<Who>(from ?? { customer_name: '', phone: '' })
   const { run, busy } = useAction()
   const item = items.data?.find(i => i.id === spec.item_id),
     visit = item?.pricing_type === 'custom_quote'
@@ -389,6 +435,7 @@ function Calculator() {
     setAdded([])
     setDiscount('')
     setWho({ customer_name: '', phone: '' })
+    onDone()
   }
   const n = (k: string, label: string) => (
     <Field label={label}>
@@ -397,8 +444,16 @@ function Calculator() {
   )
   const before = gst ? 'Price before GST' : 'Price'
   return (
-    <section className="panel grid gap-4">
-      <h2>Quick quote</h2>
+    <section id="estimate" className="panel grid scroll-mt-4 gap-4">
+      <h2>{from ? `Price for ${from.customer_name || 'this chat'}` : 'Quick estimate'}</h2>
+      {from && (
+        <p className="-mt-2 flex flex-wrap items-center gap-x-3 text-quiet">
+          The price goes back into the same chat.
+          <button className="btn btn-plain px-2" onClick={onDone}>
+            Make it for someone else
+          </button>
+        </p>
+      )}
       {added.length > 0 && (
         <ul className="divide-y divide-rule rounded-lg bg-bench px-3">
           {added.map((a, i) => (
@@ -497,7 +552,7 @@ function Calculator() {
                 })
               }
             />
-            {a.name.replace(/_/g, ' ')}, {inr(a.rate)} per {a.per}
+            {a.name.replace(/_/g, ' ')}, {inr(a.rate)} per {PER[a.per] ?? a.per}
           </label>
         ))}
       <div className="flex flex-wrap gap-2">
@@ -540,6 +595,12 @@ function Calculator() {
             {Number(p.gst_amount) > 0 && (
               <p className="mt-1 text-quiet">
                 {inr(p.subtotal)} + {inr(p.gst_amount)} GST
+              </p>
+            )}
+            {Number(p.round_off) !== 0 && (
+              <p className="text-sm text-quiet">
+                Rounded {Number(p.round_off) > 0 ? 'up' : 'down'} by {inr(Math.abs(Number(p.round_off)))} to whole
+                rupees
               </p>
             )}
             {p.lines.map((l: any, i: number) => (
@@ -647,7 +708,7 @@ function MakeJob({ quote, onClose }: { quote: Quote; onClose: () => void }) {
                 step="0.01"
                 min="0.01"
                 max={quote.total}
-                defaultValue={(Number(quote.total) / 2).toFixed(2)}
+                defaultValue={Math.round(Number(quote.total) / 2)}
                 required
               />
             </Field>
@@ -666,16 +727,38 @@ function MakeJob({ quote, onClose }: { quote: Quote; onClose: () => void }) {
   )
 }
 
+const SAID: Record<string, string> = {
+  draft: 'Not sent',
+  sent: 'Sent',
+  converted: 'Job made',
+  expired: 'Too old',
+}
+
 function QuoteList() {
   const me = useMe()
-  const q = useQuery({ queryKey: ['quotes'], queryFn: () => api<Quote[]>('/quotes') }),
+  const [find, setFind] = useState(''),
+    words = useSettled(find.trim()),
+    [reminding, setReminding] = useState<Quote | null>(null)
+  const { rows, more } = usePages<Quote>(['quotes'], `/quotes?search=${encodeURIComponent(words)}`),
     { run, busy } = useAction(),
     [making, setMaking] = useState<Quote | null>(null)
   return (
     <section className="panel @container mt-5">
-      <h2 className="mb-3">Estimates</h2>
-      {!q.data?.length ? (
-        <Empty icon={FileText}>Estimates you make or the bot sends appear here.</Empty>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2>Estimates</h2>
+        <input
+          type="search"
+          className="field w-full sm:w-64"
+          aria-label="Search estimates"
+          placeholder="Name or estimate no."
+          value={find}
+          onChange={e => setFind(e.target.value)}
+        />
+      </div>
+      {!rows.length ? (
+        <Empty icon={FileText}>
+          {words ? 'No estimate matches.' : 'Estimates you make or the bot sends appear here.'}
+        </Empty>
       ) : (
         <table className="stack w-full text-left">
           <thead>
@@ -688,10 +771,10 @@ function QuoteList() {
             </tr>
           </thead>
           <tbody>
-            {q.data.map(x => (
+            {rows.map(x => (
               <tr key={x.id} className="border-b border-rule last:border-0">
                 <td className="p-2">
-                  <a className="link" href={x.pdf} target="_blank" rel="noreferrer">
+                  <a className="link inline-flex min-h-11 items-center" href={x.pdf} target="_blank" rel="noreferrer">
                     {x.number}
                   </a>
                 </td>
@@ -709,7 +792,7 @@ function QuoteList() {
                     <span
                       className={`pill ${x.status === 'converted' ? 'bg-go-tint text-go' : x.status === 'sent' ? 'bg-accent-tint text-accent' : 'bg-fill text-quiet'}`}
                     >
-                      {x.status[0].toUpperCase() + x.status.slice(1)}
+                      {SAID[x.status] ?? x.status}
                     </span>
                     {x.source === 'whatsapp_bot' && <span className="ml-2 text-sm text-quiet">by bot</span>}
                     {x.source === 'enquiry_form' && <span className="ml-2 text-sm text-quiet">from order form</span>}
@@ -727,6 +810,11 @@ function QuoteList() {
                       Send
                     </button>
                   )}
+                  {x.status === 'sent' && (
+                    <button className="btn mr-2" onClick={() => setReminding(x)}>
+                      Remind
+                    </button>
+                  )}
                   {['draft', 'sent'].includes(x.status) && (
                     <button className="btn" disabled={busy} onClick={() => setMaking(x)}>
                       Make job
@@ -737,6 +825,14 @@ function QuoteList() {
             ))}
           </tbody>
         </table>
+      )}
+      {more}
+      {reminding && (
+        <SendMessage
+          title={`Remind ${reminding.customer.name}`}
+          path={`/quotes/${reminding.id}/message`}
+          onClose={() => setReminding(null)}
+        />
       )}
       {making && <MakeJob quote={making} onClose={() => setMaking(null)} />}
     </section>

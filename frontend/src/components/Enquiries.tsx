@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Copy, Inbox, Link2, Paperclip, Share2 } from 'lucide-react'
+import { Inbox, Link2, Paperclip, Share2 } from 'lucide-react'
 import { api, CATEGORIES, inr, tel, when, type Enquiry, type Quote, type RateItem } from '../lib/api'
-import { Dialog, Field, Select, useAction, useToast } from './ui'
+import { CopyButton, Dialog, Field, Select, useAction } from './ui'
 
 /** New requests from the shop's online order form, shown above the board until staff quote or close them. */
 export function EnquiryStrip() {
@@ -111,7 +111,12 @@ function EnquiryDialog({ e, onClose }: { e: Enquiry; onClose: () => void }) {
         </dl>
         {e.notes && <p className="rounded-lg bg-bench p-3 whitespace-pre-line">{e.notes}</p>}
         {e.attachment && (
-          <a className="link inline-flex items-center gap-1.5" href={e.attachment} target="_blank" rel="noreferrer">
+          <a
+            className="link inline-flex min-h-11 items-center gap-1.5"
+            href={e.attachment}
+            target="_blank"
+            rel="noreferrer"
+          >
             <Paperclip size={16} />
             Open their photo or file
           </a>
@@ -201,17 +206,11 @@ function EnquiryDialog({ e, onClose }: { e: Enquiry; onClose: () => void }) {
 /** The shop's order form link: copy it, share it on WhatsApp, or print the QR code for the counter. */
 export function ShareOrderForm({ onClose }: { onClose: () => void }) {
   const q = useQuery({
-      queryKey: ['enquiry-link'],
-      queryFn: () => api<{ url: string; qr_svg: string }>('/enquiry-link'),
-    }),
-    toast = useToast()
+    queryKey: ['enquiry-link'],
+    queryFn: () => api<{ url: string; qr_svg: string }>('/enquiry-link'),
+  })
   const link = q.data?.url ?? '',
     qr = q.data ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(q.data.qr_svg)}` : ''
-  const copy = () =>
-    navigator.clipboard.writeText(link).then(
-      () => toast('Link copied'),
-      () => toast('Could not copy. Select the link and copy it.', true),
-    )
   const wa = `https://wa.me/?text=${encodeURIComponent(`Please send your order details here: ${link}`)}`
   return (
     <Dialog title="Share your order form" onClose={onClose}>
@@ -226,10 +225,7 @@ export function ShareOrderForm({ onClose }: { onClose: () => void }) {
             {link}
           </p>
           <div className="flex flex-wrap gap-2">
-            <button className="btn" onClick={copy}>
-              <Copy size={17} />
-              Copy link
-            </button>
+            <CopyButton text={link} />
             <a className="btn" href={wa} target="_blank" rel="noreferrer">
               <Share2 size={17} />
               Share on WhatsApp

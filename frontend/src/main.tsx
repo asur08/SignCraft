@@ -11,7 +11,9 @@ import Shell from './components/Shell'
 const Proof = lazy(() => import('./views/Proof')),
   Order = lazy(() => import('./views/Order')),
   Pay = lazy(() => import('./views/Pay')),
-  Login = lazy(() => import('./views/Login'))
+  Track = lazy(() => import('./views/Track')),
+  Login = lazy(() => import('./views/Login')),
+  Reset = lazy(() => import('./views/Login').then(m => ({ default: m.Reset })))
 const Board = lazy(() => import('./views/Board')),
   Bulk = lazy(() => import('./views/Bulk')),
   Quotes = lazy(() => import('./views/Quotes'))
@@ -20,6 +22,9 @@ const RateCard = lazy(() => import('./views/RateCard')),
   Settings = lazy(() => import('./views/Settings'))
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5000 } } })
+
+// Lets a phone install SignCraft and share files into it. It stores no pages.
+if (import.meta.env.PROD) navigator.serviceWorker?.register('/sw.js').catch(() => {})
 
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={qc}>
@@ -30,6 +35,8 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/proof/:token" element={<Proof />} />
             <Route path="/pay/:linkId" element={<Pay />} />
             <Route path="/order/:slug" element={<Order />} />
+            <Route path="/track/:token" element={<Track />} />
+            <Route path="/reset/:token" element={<Reset />} />
             <Route path="/login" element={<Login />} />
             <Route element={<Shell />}>
               <Route index element={<Board />} />

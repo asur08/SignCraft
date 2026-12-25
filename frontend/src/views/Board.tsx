@@ -16,18 +16,22 @@ import {
   type CollisionDetection,
   type DragEndEvent,
 } from '@dnd-kit/core'
-import { BadgeCheck, Clock, Hourglass, Link2, PackageCheck, Plus, RotateCcw } from 'lucide-react'
-import { api, inr, MACHINES, STAGES, when, type Job } from '../lib/api'
-import { State, useToast } from '../components/ui'
+import { BadgeCheck, Clock, Hourglass, PackageCheck, Plus, RotateCcw } from 'lucide-react'
+import { api, day, inr, MACHINES, personOf, STAGES, stageName, when, type Job } from '../lib/api'
+import { takeShared, type Shared } from '../lib/shared'
+import { State, usePages, useSettled, useToast } from '../components/ui'
 import { useMe } from '../components/Shell'
 import JobDrawer from '../components/JobDrawer'
 import NewJob from '../components/NewJob'
 import DeliverDialog from '../components/DeliverDialog'
 import ReadyDialog from '../components/ReadyDialog'
+import NoProof from '../components/NoProof'
+import TodayList from '../components/TodayList'
+import Machine from './Machine'
 import { EnquiryStrip, ShareOrderForm } from '../components/Enquiries'
 
 const FOUR_HOURS = 4 * 3600_000
-const FILTERS = { '': 'All', due: 'Due today', unpaid: 'Unpaid' }
+const FILTERS = { '': 'All', due: 'Due today', unpaid: 'Unpaid', delivered: 'Delivered' }
 
 const SHORT: Record<string, string> = {
   new: 'New',
@@ -45,10 +49,17 @@ const collide: CollisionDetection = args => {
 }
 
 export default function Board() {
+  return useMe().user.role === 'machine_operator' ? <Machine /> : <ShopFloor />
+}
+
+function ShopFloor() {
   const q = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/jobs'), refetchInterval: 10000 })
   const [params, setParams] = useSearchParams(),
     location = useLocation(),
     navigate = useNavigate()
+  const [shared, setShared] = useState<Shared | null>(null),
+    [again, setAgain] = useState<Job | null>(null),
+    [unproved, setUnproved] = useState<Job | null>(null)
   const [readying, setReadying] = useState<Job | null>(null),
     [tab, setTab] = useState<string>(STAGES[0].id),
     [words, setWords] = useState('')
@@ -94,6 +105,17 @@ export default function Board() {
     )
   const closeBox = (k: string) => (location.state?.box ? navigate(-1) : set(k, ''))
 
+  // Someone pressed Share in WhatsApp and chose SignCraft.
+  const incoming = params.has('share')
+  useEffect(() => {
+    if (!incoming) return
+    set('share', '')
+    takeShared().then(
+      got => (got ? setShared(got) : toast('Nothing arrived. Share the file once more.', true)),
+      () => toast('Nothing arrived. Share the file once more.', true),
+    )
+  }, [incoming])
+
   const endOfDay = new Date().setHours(23, 59, 59)
   const jobs = (q.data ?? []).filter(
     j =>
@@ -109,6 +131,7 @@ export default function Board() {
     if (!to || to === job.status) return
     if (to === 'delivered') return setDelivering(job)
     if (to === 'ready_pickup' && !job.ready_sent_at) return setReadying(job)
+    if (to === 'proof_sent' && job.artwork?.status !== 'pending') return setUnproved(job)
     const before = qc.getQueryData<Job[]>(['jobs'])
     qc.setQueryData<Job[]>(['jobs'], l => l?.map(j => (j.id === job.id ? { ...j, status: to } : j)))
     try {
@@ -144,10 +167,6 @@ export default function Board() {
             </option>
           ))}
         </select>
-        <button className="btn max-md:px-3" onClick={() => setSharing(true)}>
-          <Link2 size={18} />
-          <span className="max-[90rem]:sr-only">Order form link</span>
-        </button>
         <input
           type="search"
           className="field max-md:order-2 md:w-48"
@@ -162,6 +181,7 @@ export default function Board() {
         </button>
       </header>
       {me.user.role === 'owner' && <Setup onShare={() => setSharing(true)} />}
+      {['owner', 'counter_staff'].includes(me.user.role) && <TodayList onOpen={id => openBox('job', id)} />}
       <EnquiryStrip />
       {only === 'unpaid' && (
         <Owed
@@ -171,6 +191,8 @@ export default function Board() {
       )}
       {words.trim().length >= 2 ? (
         <Found words={words.trim()} onOpen={id => openBox('job', id)} />
+      ) : only === 'delivered' ? (
+        <Delivered machine={machine} onOpen={id => openBox('job', id)} />
       ) : (
         <State q={q}>
           <DndContext
@@ -218,9 +240,23 @@ export default function Board() {
             set('job', '')
             setDelivering(j)
           }}
+          onAgain={j => {
+            set('job', '')
+            setAgain(j)
+          }}
         />
       )}
-      {adding && <NewJob onClose={() => closeBox('new')} />}
+      {(adding || shared) && (
+        <NewJob
+          shared={shared ?? undefined}
+          onClose={() => {
+            setShared(null)
+            if (adding) closeBox('new')
+          }}
+        />
+      )}
+      {again && <NewJob copy={again} onClose={() => setAgain(null)} />}
+      {unproved && <NoProof job={unproved} onClose={() => setUnproved(null)} />}
       {readying && <ReadyDialog job={readying} onClose={() => setReadying(null)} />}
       {sharing && <ShareOrderForm onClose={() => setSharing(false)} />}
       {delivering && <DeliverDialog job={delivering} onClose={() => setDelivering(null)} />}
@@ -282,36 +318,55 @@ function Tab({
   )
 }
 
+/** Everything handed over, newest first. */
+function Delivered({ machine, onOpen }: { machine: string; onOpen: (id: string) => void }) {
+  const { q, rows, more } = usePages<Job>(['jobs', 'delivered'], '/jobs?list=delivered')
+  const jobs = rows.filter(j => !machine || j.machine === machine)
+  return (
+    <State q={q}>
+      <section className="panel" aria-label="Delivered jobs">
+        {!jobs.length && <p>No delivered jobs here yet.</p>}
+        <Rows jobs={jobs} onOpen={onOpen} />
+        {more}
+      </section>
+    </State>
+  )
+}
+
+function Rows({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) => void }) {
+  return (
+    <ul className="divide-y divide-rule">
+      {jobs.map(j => (
+        <li key={j.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+          <p className="min-w-0 flex-1 basis-56">
+            <span className="font-semibold">{j.title}</span>
+            <span className="block text-sm text-quiet">
+              {j.number}, {personOf(j)}, {stageName(j.status)}
+              {j.due_at && `, due ${day(j.due_at)}`}
+            </span>
+          </p>
+          <Money job={j} />
+          <button className="btn" aria-label={`Open ${j.number}`} onClick={() => onOpen(j.id)}>
+            Open
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function Found({ words, onOpen }: { words: string; onOpen: (id: string) => void }) {
+  const settled = useSettled(words)
   const q = useQuery({
-    queryKey: ['jobs', 'search', words],
-    queryFn: () => api<Job[]>(`/jobs?search=${encodeURIComponent(words)}`),
+    queryKey: ['jobs', 'search', settled],
+    queryFn: () => api<Job[]>(`/jobs?search=${encodeURIComponent(settled)}`),
   })
-  const label = Object.fromEntries([
-    ...STAGES.map(s => [s.id, s.label]),
-    ['delivered', 'Delivered'],
-    ['cancelled', 'Cancelled'],
-  ])
   return (
     <State q={q}>
       <section className="panel" aria-label="Search results">
-        {!q.data?.length && <p>No job matches “{words}”.</p>}
-        <ul className="divide-y divide-rule">
-          {q.data?.map(j => (
-            <li key={j.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
-              <p className="min-w-0 flex-1 basis-56">
-                <span className="font-semibold">{j.title}</span>
-                <span className="block text-sm text-quiet">
-                  {j.number}, {j.customer.name}, {label[j.status]}
-                </span>
-              </p>
-              <Money job={j} />
-              <button className="btn" aria-label={`Open ${j.number}`} onClick={() => onOpen(j.id)}>
-                Open
-              </button>
-            </li>
-          ))}
-        </ul>
+        {!q.data?.length && <p>No job matches “{settled}”.</p>}
+        <Rows jobs={q.data ?? []} onOpen={onOpen} />
+        {q.data?.length === 30 && <p className="mt-2 text-sm text-quiet">Only the newest 30 are shown. Type more.</p>}
       </section>
     </State>
   )
@@ -515,7 +570,7 @@ function Card({ job, lifted, onOpen }: { job: Job; lifted?: boolean; onOpen?: ()
           {job.title}
         </button>
         <p className="text-quiet">
-          {job.customer.company_name || job.customer.name}
+          {job.contact_name || job.customer.company_name || job.customer.name}
           {job.quantity > 1 && `, ${job.quantity} pcs`}
         </p>
         <div className="mt-2.5 flex flex-wrap gap-1.5">
