@@ -16,6 +16,8 @@ COLUMNS = [
     ("jobs", sa.Column("ready_sent_at", sa.DateTime(timezone=True))),
     ("artwork_versions", sa.Column("approved_by", sa.String(120), server_default="", nullable=False)),
     ("artwork_versions", sa.Column("approved_note", sa.String(400), server_default="", nullable=False)),
+    ("tenants", sa.Column("font_url", sa.String(500), server_default="", nullable=False)),
+    ("tenants", sa.Column("font_name", sa.String(120), server_default="", nullable=False)),
 ]
 
 

@@ -49,7 +49,7 @@ def roles(*allowed):
 
 MAGIC = {"pdf": (b"%PDF",), "png": (b"\x89PNG",), "jpg": (b"\xff\xd8\xff",), "jpeg": (b"\xff\xd8\xff",),
          "xlsx": (b"PK\x03\x04",), "webp": (b"RIFF",), "webm": (b"\x1a\x45\xdf\xa3",), "ogg": (b"OggS",),
-         "m4a": (), "mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3"), "svg": (), "csv": ()}
+         "m4a": (), "ttf": (b"\x00\x01\x00\x00", b"true"), "otf": (b"OTTO",), "mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3"), "svg": (), "csv": ()}
 
 
 def upload(field: str, allowed: tuple[str, ...], required=True) -> tuple[bytes, str] | None:

@@ -153,8 +153,19 @@ def style(el, name: str, default=None):
 
 
 def is_red(color: str | None) -> bool:
+    """Red, or close enough that the designer meant a cut line."""
     c = (color or "").replace(" ", "").lower()
-    return c in ("red", "#f00", "#ff0000", "rgb(255,0,0)", "#ff0000ff", "rgb(100%,0%,0%)")
+    if c == "red":
+        return True
+    if m := re.fullmatch(r"#([0-9a-f]{6})(?:[0-9a-f]{2})?", c):
+        r, g, b = (int(m.group(1)[i:i + 2], 16) for i in (0, 2, 4))
+    elif m := re.fullmatch(r"#([0-9a-f])([0-9a-f])([0-9a-f])", c):
+        r, g, b = (int(x * 2, 16) for x in m.groups())
+    elif m := re.fullmatch(r"rgb\((\d+(?:\.\d+)?)(%?),(\d+(?:\.\d+)?)%?,(\d+(?:\.\d+)?)%?\)", c):
+        r, g, b = (float(m.group(i)) * (2.55 if m.group(2) else 1) for i in (1, 3, 4))
+    else:
+        return False
+    return r >= 200 and g <= 70 and b <= 70
 
 
 def layer_of(el) -> str:

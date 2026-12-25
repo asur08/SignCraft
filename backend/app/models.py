@@ -84,6 +84,8 @@ class Tenant(Timestamps, Base):
     trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     past_due_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # first failed charge
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    font_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    font_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
     whatsapp_business_id: Mapped[str] = mapped_column(String(60), default="", server_default="")
     next_credit_number: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     credit_fy: Mapped[str] = mapped_column(String(7), default="", server_default="")

@@ -3,7 +3,7 @@ import json
 from flask import Blueprint, request
 
 from ..db import db
-from ..engines import datasource, merge, pricing, proof, vectorize
+from ..engines import datasource, merge, pricing, proof, textshape, vectorize
 from ..engines.limits import heavy
 from ..errors import AppError
 from ..models import Job
@@ -43,7 +43,39 @@ def _options() -> merge.MergeOptions:
     return merge.MergeOptions(
         min_pt=number("min_pt", 6, 2, 72), laser=f.get("laser") == "1", nest=f.get("nest") == "1",
         sheet_w=number("sheet_w", 600, 20, 5000), sheet_h=number("sheet_h", 400, 20, 5000),
-        gap=number("gap", 2, 0, 50), margin=number("margin", 5, 0, 100))
+        gap=number("gap", 2, 0, 50), margin=number("margin", 5, 0, 100),
+        width_mm=number("width_mm", 0, 0, 5000) if f.get("width_mm") else 0, font=_shop_font())
+
+
+def _shop_font() -> bytes:
+    key = whatsapp.current_tenant().font_url
+    return storage.load(key) if key else b""
+
+
+@bp.get("/bulk/font")
+def font():
+    return ok({"name": whatsapp.current_tenant().font_name})
+
+
+@bp.post("/bulk/font")
+@roles("designer")
+def set_font():
+    data, name = upload("file", ("ttf", "otf"))
+    if len(data) > 8 * 1024 * 1024 or textshape.font_letters(data) < 26:
+        raise AppError("This font file could not be used. Upload a .ttf or .otf file under 8 MB.")
+    t = whatsapp.current_tenant()
+    t.font_url, t.font_name = storage.save(data, "fonts", storage.ext_of(name)), name[:120]
+    db.commit()
+    return ok({"name": t.font_name}, 201)
+
+
+@bp.delete("/bulk/font")
+@roles("designer")
+def remove_font():
+    t = whatsapp.current_tenant()
+    t.font_url = t.font_name = ""
+    db.commit()
+    return ok({"name": ""})
 
 
 def _rows() -> list[dict]:
@@ -64,7 +96,7 @@ def run():
     rows, opts = _rows(), _options()
     job = svc.find(Job, request.form["job_id"], "Job", lock=True) if request.form.get("job_id") else None
     result, flat = heavy(merge.run_template, tpl, name, rows, opts)
-    out = {"rows": len(rows), "warnings": result.warnings, "sheets": result.sheets, "per_sheet": result.per_sheet,
+    out = {"rows": len(rows), "warnings": result.warnings, "cut_lines": result.cut_lines, "sheets": result.sheets, "per_sheet": result.per_sheet,
            "utilization": result.utilization, "zip": file_url(storage.save(result.zip, "bulk", "zip"))}
     if job:
         art = svc.add_artwork(job, tpl, name, proof_source=flat, print_pdf=result.pdf, print_svg=result.svg,

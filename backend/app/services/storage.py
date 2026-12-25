@@ -9,7 +9,7 @@ from .security import cfg
 TYPES = {"pdf": "application/pdf", "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg",
          "jpeg": "image/jpeg", "webp": "image/webp", "zip": "application/zip", "webm": "audio/webm",
          "ogg": "audio/ogg", "m4a": "audio/mp4", "mp3": "audio/mpeg", "aac": "audio/aac",
-         "amr": "audio/amr", "mp4": "video/mp4", "3gp": "video/3gpp", "bin": "application/octet-stream"}
+         "amr": "audio/amr", "mp4": "video/mp4", "3gp": "video/3gpp", "ttf": "font/ttf", "otf": "font/otf", "bin": "application/octet-stream"}
 
 
 def ext_of(name: str) -> str:

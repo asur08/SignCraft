@@ -10,6 +10,7 @@ from lxml import etree
 
 from ..errors import AppError
 from . import svgtools as S
+from . import textshape
 from .textshape import outline, text_width
 
 TAG = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
@@ -28,6 +29,8 @@ class MergeOptions:
     gap: float = 2.0
     margin: float = 5.0
     name_field: str = "name"
+    width_mm: float = 0.0  # set when the drawing does not say how big it is
+    font: bytes = b""  # the shop's own font
 
 
 @dataclass
@@ -40,6 +43,7 @@ class MergeResult:
     sheets: int = 0
     per_sheet: int = 0
     utilization: float = 0.0
+    cut_lines: int = 0
 
 
 def load_template(data: bytes, filename: str):
@@ -51,7 +55,27 @@ def load_template(data: bytes, filename: str):
     else:
         raise AppError("Template must be an SVG or PDF.")
     S.inline_classes(root)
+    _check_text(root)
     return root
+
+
+SPLIT = ("The {{tags}} in this drawing are broken into pieces or are flowed text, so names would be lost. "
+         "Select each name box, convert it to ordinary one-line text, type the tag again and export.")
+
+
+def _check_text(root) -> None:
+    """A tag we cannot fill would print as {{name}}, or vanish. Refuse the drawing instead."""
+    for el in root.iter():
+        if not isinstance(el.tag, str) or S.local(el) in ("style", "title", "desc", "metadata"):
+            continue
+        if "{{" in (el.text or "") or "}}" in (el.text or ""):
+            chain = [S.local(e) for e in (el, *el.iterancestors())]
+            if "text" not in chain or any(n not in ("text", "tspan") for n in chain[:chain.index("text")]):
+                raise AppError(SPLIT)
+    for t in root.iter(S.q("text")):
+        rest = TAG.sub("", "".join(t.itertext()))
+        if "{{" in rest or "}}" in rest:
+            raise AppError(SPLIT)
 
 
 def _pdf_to_svg(data: bytes):
@@ -85,12 +109,64 @@ def _pdf_to_svg(data: bytes):
 def describe(data: bytes, filename: str) -> dict:
     root = load_template(data, filename)
     w, h, _ = S.geometry(root)
-    return {"tags": template_tags(root), "width_mm": round(w, 2), "height_mm": round(h, 2)}
+    fonts = [S.style(e, "font-family", "") for e in root.iter(S.q("text"), S.q("tspan"))]
+    return {"tags": template_tags(root), "width_mm": round(w, 2), "height_mm": round(h, 2),
+            "size_unclear": size_unclear(root),
+            "fonts": list(dict.fromkeys(f.split(",")[0].strip(" '\"") for f in fonts if f))[:8]}
+
+
+def size_unclear(root) -> bool:
+    """No millimetres, inches or points: the same numbers mean different sizes in different programs."""
+    return not re.match(r"^\s*[\d.]+\s*(mm|cm|in|pt|pc)\s*$", root.get("width", ""))
+
+
+def _emoji(c: str) -> bool:
+    return ord(c) >= 0x1F000 or 0x2600 <= ord(c) <= 0x27BF or ord(c) in (0xFE0F, 0x20E3)
+
+
+def _checked_rows(tags: list[str], rows: list[dict], name_field: str, warnings: list) -> list[dict]:
+    """Stop before anything is cut: every piece needs its name, in letters we can draw."""
+    rows = [{str(k).lower(): str(v) for k, v in r.items()} for r in rows]
+    if name_field in tags:
+        blank = [str(i) for i, r in enumerate(rows, 1) if not r.get(name_field, "").strip()]
+        if blank:
+            raise AppError(f"No {name_field} in row {', '.join(blank[:10])}. Fill it in or remove the row.")
+    bad, dropped = [], 0
+    for i, row in enumerate(rows, 1):
+        for tag in tags:
+            lost = textshape.missing(row.get(tag, ""))
+            pictures = {c for c in lost if _emoji(c)}
+            if pictures:
+                dropped += 1
+                row[tag] = "".join(c for c in row[tag] if not _emoji(c)).strip()
+            if lost - pictures:
+                bad.append(f"row {i} ({''.join(sorted(lost - pictures))[:8]})")
+    if bad:
+        raise AppError(f"These letters would print as empty boxes: {', '.join(bad[:8])}. "
+                       "Upload a font that has them, or change the text.")
+    if dropped:
+        warnings.append(f"Emoji cannot be printed, so we left them out ({dropped} places)")
+    return rows
 
 
 def run_template(data: bytes, filename: str, rows: list[dict], opts) -> tuple["MergeResult", bytes]:
     """The merged files, and the one-name-per-page PDF the client proof is made from."""
-    result = merge(load_template(data, filename), rows, opts)
+    template = load_template(data, filename)
+    if size_unclear(template) or opts.width_mm:
+        if not opts.width_mm:
+            raise AppError("This drawing does not say how big it is. Enter its width in mm.", 400, "SIZE_UNCLEAR")
+        _, _, vb = S.geometry(template)
+        template.set("viewBox", " ".join(str(v) for v in vb))
+        template.set("width", f"{opts.width_mm}mm")
+        template.set("height", f"{opts.width_mm * vb[3] / vb[2]}mm")
+    textshape.use_font(opts.font)
+    try:
+        notes: list[str] = []
+        rows = _checked_rows(template_tags(template), rows, opts.name_field, notes)
+        result = merge(template, rows, opts)
+    finally:
+        textshape.use_font(b"")
+    result.warnings[:0] = notes
     # Clients check one name per page, so the proof uses pieces even when the print file is nested.
     flat = result.pdf if not opts.nest else S.merge_pdfs([S.svg_to_pdf(s) for s in result.piece_svgs])
     return result, flat
@@ -153,7 +229,23 @@ def fit_text(text: str, size: float, max_w: float, min_size: float, bold: bool, 
     return [text], floor, max_w / text_width(text, floor, bold), "condensed to fit at the minimum size"
 
 
-def _draw_order(el):
+def _stitched(el) -> list:
+    """Drawing programs often cut a tag across several tspans. Put each tag back into one piece."""
+    runs = list(_pieces(el))
+    joined = "".join(t for _, t in runs)
+    for m in reversed(list(TAG.finditer(joined))):
+        ends, total = [], 0
+        for _, t in runs:
+            total += len(t)
+            ends.append(total)
+        first = next(i for i, e in enumerate(ends) if e > m.start())
+        last = next(i for i, e in enumerate(ends) if e >= m.end())
+        if first != last:
+            runs[first:last + 1] = [(runs[first][0], "".join(t for _, t in runs[first:last + 1]))]
+    return runs
+
+
+def _pieces(el):
     """Yield (source element, text) for a <text> and its tspans."""
     if el.text and el.text.strip():
         yield el, el.text
@@ -167,7 +259,7 @@ def _draw_order(el):
 def _chunks(el, row):
     """[(x, [(source element, filled text, tag names)])]; an explicit tspan x or y starts a new chunk."""
     chunks, seen = [], set()
-    for src, raw in _draw_order(el):
+    for src, raw in _stitched(el):
         names = [n.lower() for n in TAG.findall(raw)]
         text = re.sub(r"\s+", " ", TAG.sub(lambda m: str(row.get(m.group(1).lower(), "")), raw))
         moved = src is not el and src not in seen and (src.get("x") or src.get("y") or src.get("dy"))
@@ -357,6 +449,9 @@ def merge(template, rows: list[dict], opts: MergeOptions = MergeOptions()) -> Me
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for i, (row, svg) in enumerate(zip(rows, piece_svgs), 1):
             z.writestr(safe_name(str(row.get(opts.name_field) or next(iter(row.values()), "")), i), svg)
+    cuts = len(pieces[0]["CUT"]) if opts.laser else 0
+    if opts.laser and not cuts:
+        warnings.insert(0, "No cut lines found. Draw each cut line as a red outline, or the laser will not cut it")
     return MergeResult(
-        pdf=S.merge_pdfs([S.svg_to_pdf(s) for s in page_svgs]), svg=_layers_svg(pages, defs, page_w, page_h),
+        cut_lines=cuts, pdf=S.merge_pdfs([S.svg_to_pdf(s) for s in page_svgs]), svg=_layers_svg(pages, defs, page_w, page_h),
         zip=buf.getvalue(), piece_svgs=piece_svgs, warnings=warnings, **stats)
