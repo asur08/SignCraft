@@ -14,6 +14,10 @@ TEMPLATES = {
     "proof_approved": "Approved: {{1}}. We will start work on {{2}} soon. Thank you!",
     "order_ready": "Hi {{1}}, your order {{2}} is ready for pickup. Balance due: {{3}}. Payment: {{4}} . Thank you!",
     "payment_received": "We received {{1}} for {{2}}. Thank you!",
+    "balance_due": "Hi {{1}}, {{2}} is due for order {{3}}. Pay by UPI here: {{4}} . Thank you!",
+    "bill_ready": "Hi {{1}}, here is your bill {{2}} for {{3}}: {{4}} . Thank you!",
+    "order_link": "Hi {{1}}, follow your order {{2}} here: {{3}} . Thank you!",
+    "order_late": "Hi {{1}}, your order {{2}} is taking a little longer. We will message you when it is ready.",
     "review_request": "Hi {{1}}, thank you for choosing {{2}}! A short review helps us a lot: {{3}} . See you again.",
 }
 

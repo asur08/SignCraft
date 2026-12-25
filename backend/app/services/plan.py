@@ -6,11 +6,12 @@ from ..errors import AppError
 from ..models import utcnow
 from .security import cfg
 
-GRACE = timedelta(days=7)  # after a failed charge, banks often succeed on a later try
+GRACE = timedelta(days=7)  # after a payment is missed
 
 
 def plans_on_sale() -> bool:
-    return cfg().is_sandbox or any(cfg().plan_ids.values())
+    """There is one plan, paid by hand. PLAN_ON_SALE=1 says it can be bought, so free trials may end."""
+    return cfg().is_sandbox or cfg().plan_on_sale
 
 
 def trial_over(tenant) -> bool:
@@ -40,7 +41,7 @@ def require_open(tenant) -> None:
             "SUBSCRIPTION",
         )
     raise AppError(
-        "Your free trial has ended, so new jobs are paused. Work in hand still works. Contact us to choose a plan.",
+        "Your free trial has ended, so new jobs are paused. Work in hand still works. Contact us to go on.",
         402,
         "TRIAL_ENDED",
     )

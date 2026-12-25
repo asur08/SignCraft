@@ -7,11 +7,13 @@ from werkzeug.security import generate_password_hash
 from ..db import db, system_scope
 from ..errors import AppError
 from ..models import ROLES, User
-from ..services import templates, whatsapp
+from ..engines import photo
+from ..engines.limits import heavy
+from ..services import storage, templates, whatsapp
 from ..services.security import base_url, encrypt
 from ..services.jobs import find
 from .auth import check_password
-from .common import body, iso, ok, roles, text
+from .common import body, iso, ok, roles, shop_json, text, upload
 from .customers import gstin
 
 bp = Blueprint("settings", __name__)
@@ -28,7 +30,7 @@ PLAIN = {
     "whatsapp_business_id": 60,
     "razorpay_key_id": 60,
 }
-URLS = ("google_maps_url", "google_review_url", "logo_url")
+URLS = ("google_maps_url", "google_review_url")
 SECRETS = (
     "whatsapp_access_token",
     "whatsapp_app_secret",
@@ -54,6 +56,7 @@ def settings_json(t):
                 "subscription_status",
             )
         },
+        "logo": shop_json(t)["logo"],
         "trial_ends_at": iso(t.trial_ends_at) if t.subscription_plan == "trial" else None,
         # Secrets are write-only: the API only says whether one is saved.
         "secrets": {s: bool(getattr(t, f"{s}_encrypted")) for s in SECRETS},
@@ -98,6 +101,26 @@ def save():
     for key in SECRETS:
         if value := text(d, key, 1000):
             setattr(t, f"{key}_encrypted", encrypt(value))
+    db.commit()
+    return ok(settings_json(t))
+
+
+@bp.post("/settings/logo")
+@roles()
+def set_logo():
+    """One upload, shown on customer pages, estimates and bills."""
+    data, _ = upload("file", ("png", "jpg", "jpeg", "webp"))
+    t = whatsapp.current_tenant()
+    t.logo_key = storage.save(heavy(photo.logo_png, data), "logos", "png")
+    db.commit()
+    return ok(settings_json(t), 201)
+
+
+@bp.delete("/settings/logo")
+@roles()
+def remove_logo():
+    t = whatsapp.current_tenant()
+    t.logo_key = ""
     db.commit()
     return ok(settings_json(t))
 

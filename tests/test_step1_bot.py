@@ -353,7 +353,7 @@ def test_username_customer_gets_asked_for_a_number(anon, mcs):
         and c["quote"]["status"] == "draft"
     )
     mcs.post(f"/quotes/{c['quote']['id']}/send")
-    assert "₹1,038.40" in mcs.get(f"/inbox/{uid}")[-1]["body"]  # in this chat, not to the typed number
+    assert "₹1,038.00" in mcs.get(f"/inbox/{uid}")[-1]["body"]  # in this chat, not to the typed number
     assert mcs.get("/inbox/+919833300301") == []
     mcs.post(f"/inbox/{uid}/reply", {"text": "ok"})
     assert any("Anu (+919833300301)" in n["body"] for n in mcs.get("/notifications"))

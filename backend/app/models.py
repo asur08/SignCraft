@@ -1,5 +1,6 @@
 """All tables. Everything except Tenant is tenant-scoped."""
 
+import secrets
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -81,7 +82,7 @@ class Tenant(Timestamps, Base):
     # GSTIN under the composition scheme: no GST is collected and bills are bills of supply.
     gst_composition: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     upi_id: Mapped[str] = mapped_column(String(100), default="")
-    logo_url: Mapped[str] = mapped_column(String(500), default="")
+    logo_key: Mapped[str] = mapped_column(String(500), default="", server_default="")  # our own copy
     primary_color: Mapped[str] = mapped_column(String(9), default="#0B6E99")
     whatsapp_phone_number_id: Mapped[str] = mapped_column(String(60), default="")
     whatsapp_access_token_encrypted: Mapped[str] = mapped_column(Text, default="")
@@ -90,13 +91,12 @@ class Tenant(Timestamps, Base):
     razorpay_key_id: Mapped[str] = mapped_column(String(60), default="")
     razorpay_key_secret_encrypted: Mapped[str] = mapped_column(Text, default="")
     razorpay_webhook_secret_encrypted: Mapped[str] = mapped_column(Text, default="")
-    razorpay_subscription_id: Mapped[str] = mapped_column(String(60), default="")
-    subscription_event_at: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # One paid plan, collected by hand; an operator changes these with `python -m app.admin set-plan`.
     subscription_plan: Mapped[str] = mapped_column(String(20), default="trial")
     subscription_status: Mapped[str] = mapped_column(String(20), default="active")
     # Self-serve signups get an end date; empty means no limit (pilot and demo shops).
     trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    past_due_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # first failed charge
+    past_due_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # the last payment did not come
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     font_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
     font_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
@@ -110,7 +110,7 @@ class Tenant(Timestamps, Base):
         String(7), default="", server_default=""
     )  # invoice numbers restart each April
     __table_args__ = (
-        one_of("subscription_plan", ("trial", "starter", "pro")),
+        one_of("subscription_plan", ("trial", "paid")),
         one_of("subscription_status", ("active", "pending", "past_due", "cancelled")),
     )
 
@@ -221,6 +221,8 @@ class Job(TenantScoped, Base):
         String(64)
     )  # one per "New job" form, so a retry cannot save it twice
     assigned_to_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    contact_name: Mapped[str] = mapped_column(String(160), default="", server_default="")  # someone else on this number
+    track_token: Mapped[str] = mapped_column(String(40), unique=True, default=lambda: secrets.token_urlsafe(24))
     ready_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # the pickup message goes once
     __table_args__ = (
         own_key(),
@@ -260,6 +262,8 @@ class ArtworkVersion(TenantScoped, Base):
     # Filled when staff record a yes given by phone or across the counter, not on the client's own page.
     approved_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
     approved_note: Mapped[str] = mapped_column(String(400), default="", server_default="")
+    # The list and settings a set of name plates was made from, so the customer can correct a name.
+    merge_json: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     client_feedback: Mapped[str] = mapped_column(Text, default="")
     feedback_attachment_url: Mapped[str] = mapped_column(String(500), default="")
     __table_args__ = (
@@ -365,7 +369,8 @@ class Notification(TenantScoped, Base):
     title: Mapped[str] = mapped_column(String(200))
     body: Mapped[str] = mapped_column(Text, default="")
     job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
-    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    chat: Mapped[str] = mapped_column(String(160), default="", server_default="")  # opens this conversation
+    read_by_json: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")  # user ids
     __table_args__ = (Index("ix_notifications_recent", "tenant_id", "created_at"),)
 
 

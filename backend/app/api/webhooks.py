@@ -9,14 +9,15 @@ from flask import Blueprint, Response, request
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from ..clean import clean
 from ..db import current_tenant_id, db, tenant_scope
 from ..errors import AppError
-from ..models import Notification, Tenant, WhatsAppMessage, WhatsAppSession, utcnow
-from ..services import intake
+from ..models import Notification, Tenant, WhatsAppMessage, WhatsAppSession
+from ..services import intake, llm
 from ..services import whatsapp as wa
 from ..services.jobs import capture_link
 from ..services.nlp import normalize_phone
-from ..services.security import cfg, decrypt, valid_hmac
+from ..services.security import decrypt, valid_hmac
 from ..services.tasks import enqueue, gave_up, handler
 from .common import limiter, ok
 
@@ -38,16 +39,7 @@ def _payload() -> dict:
         raise AppError("Bad payload")
     if not isinstance(data, dict):
         raise AppError("Bad payload")
-    return _no_nulls(data)
-
-
-def _no_nulls(value):
-    """Postgres cannot store the null character, and no real message needs it."""
-    if isinstance(value, str):
-        return value.replace("\0", "")
-    if isinstance(value, dict):
-        return {k: _no_nulls(v) for k, v in value.items()}
-    return [_no_nulls(v) for v in value] if isinstance(value, list) else value
+    return clean(data)
 
 
 @bp.get("/webhooks/whatsapp/<slug>")
@@ -101,6 +93,7 @@ def ingest(
     kind: str = "text",
     media: dict | None = None,
     user_id: str = "",
+    for_staff: bool = False,
 ) -> bool:
     """Log and handle one message inside tenant scope. False when it was seen before."""
     e164 = _address(phone, user_id)
@@ -126,10 +119,45 @@ def ingest(
         return False
     if media:
         wa.fetch_later(db.get_one(WhatsAppMessage, new_id))
-    session = intake.handle_message(e164, text, name=name, button_id=button_id, media=kind if media else "")
-    session.provider_user_id = (user_id or ("" if wa.is_phone(e164) else e164)) or session.provider_user_id
+    answer = {
+        "phone": e164,
+        "text": text,
+        "name": name,
+        "button_id": button_id,
+        "media": kind if media else "",
+        "for_staff": for_staff,
+        "user_id": user_id,
+    }
+    if llm.enabled():  # it can take many seconds, and must never keep the shop's screens waiting
+        enqueue("answer_message", answer)
+    else:
+        _answer(answer)
     db.commit()
     return True
+
+
+@handler("answer_message")
+def _answer(d: dict) -> None:
+    phone, user_id = d["phone"], d["user_id"]
+    session = intake.handle_message(
+        phone, d["text"], name=d["name"], button_id=d["button_id"], media=d["media"], for_staff=d["for_staff"]
+    )
+    session.provider_user_id = (user_id or ("" if wa.is_phone(phone) else phone)) or session.provider_user_id
+
+
+@gave_up("answer_message")
+def _unanswered(d: dict, error: str) -> None:
+    session = db.scalar(select(WhatsAppSession).where(WhatsAppSession.customer_phone == d["phone"]))
+    if session:
+        session.needs_reply = True
+    db.add(
+        Notification(
+            kind="handover",
+            title="The bot could not answer a customer",
+            body=f"{wa.who(d['phone'], d['name'])}: {d['text'][:300]}",
+            chat=d["phone"],
+        )
+    )
 
 
 def _read(msg: dict) -> tuple[str, str, dict | None]:
@@ -154,6 +182,11 @@ def _read(msg: dict) -> tuple[str, str, dict | None]:
             "",
             None,
         )
+    if kind == "location" and isinstance(msg.get("location"), dict):
+        at = msg["location"]
+        words = " ".join(str(at.get(k) or "") for k in ("name", "address")).strip()
+        spot = f"https://maps.google.com/?q={at.get('latitude')},{at.get('longitude')}"
+        return f"Location: {words + ' ' if words else ''}{spot}"[:4000], "", None
     media = msg.get(kind) if isinstance(msg.get(kind), dict) else {}
     if kind in wa.MEDIA_NAMES and media.get("id"):
         return (
@@ -165,7 +198,11 @@ def _read(msg: dict) -> tuple[str, str, dict | None]:
                 "filename": str(media.get("filename", ""))[:160],
             },
         )
-    return str(media.get("caption") or f"[{kind}]")[:4000], "", None
+    return (
+        str(media.get("caption") or "Sent something WhatsApp cannot show here. Look on the shop's phone.")[:4000],
+        "",
+        None,
+    )
 
 
 @bp.post("/webhooks/whatsapp/<slug>")
@@ -250,6 +287,7 @@ def _handle(msg: dict, name: str) -> None:
         msg["type"] if media else "text",
         media,
         str(msg.get("from_user_id") or ""),
+        for_staff=not media and msg.get("type") not in ("text", "interactive", "button"),
     )
 
 
@@ -274,44 +312,5 @@ def razorpay(slug):
             job = capture_link(link_id, pay_id, amount)
             if job is None:
                 log.info("Razorpay link already captured or unknown for %s", slug)
-            db.commit()
-    return ok()
-
-
-SUBSCRIPTION_STATUS = {
-    "subscription.activated": "active",
-    "subscription.charged": "active",
-    "subscription.halted": "past_due",
-    "subscription.pending": "past_due",
-    "subscription.cancelled": "cancelled",
-}
-
-
-@bp.post("/webhooks/razorpay-platform")
-@limiter.limit("600/minute")
-def platform():
-    if not valid_hmac(
-        cfg().platform_webhook_secret, request.get_data(), request.headers.get("X-Razorpay-Signature", "")
-    ):
-        raise AppError("Bad signature", 401, "BAD_SIGNATURE")
-    data = _payload()
-    status = SUBSCRIPTION_STATUS.get(data.get("event"))
-    if status:
-        try:
-            sub, at = data["payload"]["subscription"]["entity"], int(data["created_at"])
-            sub_id = str(sub["id"])
-        except (KeyError, TypeError, ValueError):
-            raise AppError("Bad payload")
-        t = db.scalar(select(Tenant).where(Tenant.razorpay_subscription_id == sub_id).with_for_update())
-        if t and at > t.subscription_event_at:  # replayed and late events change nothing
-            t.subscription_event_at = at
-            if status == "past_due" and t.subscription_status != "past_due":
-                t.past_due_since = utcnow()
-            elif status == "active":
-                t.past_due_since = None
-            t.subscription_status = status
-            plan = next((p for p, pid in cfg().plan_ids.items() if pid and pid == sub.get("plan_id")), None)
-            if plan and status == "active":
-                t.subscription_plan = plan
             db.commit()
     return ok()

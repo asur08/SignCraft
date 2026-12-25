@@ -1,16 +1,17 @@
 import uuid
 
-from flask import Blueprint, g
-from sqlalchemy import func, select
+from flask import Blueprint, g, request
+from sqlalchemy import func, or_, select
 
+from ..clean import clean
 from ..db import db
 from ..engines import pricing
 from ..errors import AppError
 from ..models import Customer, Quote, RateCardItem, WhatsAppMessage, WhatsAppSession, utcnow
-from ..services import documents, intake, nlp, whatsapp
+from ..services import documents, intake, messages, nlp, whatsapp
 from ..services import gst as tax
 from ..services import jobs as svc
-from .common import body, iso, job_json, ok, payment_json, quote_json, roles, text
+from .common import body, iso, job_json, like, ok, page_of, payment_json, quote_json, roles, text
 
 bp = Blueprint("quotes", __name__)
 
@@ -57,6 +58,7 @@ def _discount(d: dict):
 
 
 @bp.post("/quotes/calculate")
+@roles("counter_staff", "designer")
 def calculate():
     d = body()
     return ok(pricing.price_quote(_price(d), _discount(d)))
@@ -73,6 +75,10 @@ def create():
         text(d, "customer_name", 160, "Enter the customer's name."), text(d, "phone", 30, "Enter a WhatsApp number.")
     )
     quote = intake.make_quote(customer, lines, "counter", _discount(d))
+    if d.get("chat"):  # made from a conversation: the estimate and the customer's "yes" stay in it
+        session = _chat(text(d, "chat", 160))
+        session.collected_data_json = {**session.collected_data_json, "quote_id": str(quote.id)}
+        db.flush()
     if d.get("send"):
         intake.send_estimate(quote, customer)
     db.commit()
@@ -93,14 +99,31 @@ def send(quote_id):
 
 
 @bp.get("/quotes")
+@roles("counter_staff", "designer")
 def list_quotes():
-    rows = db.execute(
+    query = (
         select(Quote, Customer)
         .join(Customer, Customer.id == Quote.customer_id)
-        .order_by(Quote.created_at.desc())
-        .limit(100)
+        .order_by(Quote.created_at.desc(), Quote.id)
     )
-    return ok([quote_json(q, c) for q, c in rows])
+    if words := clean(request.args.get("search", "")).strip()[:80]:
+        query = query.where(or_(Customer.name.ilike(like(words)), Quote.quote_number.ilike(like(words))))
+    return ok([quote_json(q, c) for q, c in db.execute(page_of(query))])
+
+
+@bp.get("/quotes/<quote_id>/message")
+@roles("counter_staff", "designer")
+def follow_up_words(quote_id):
+    return ok({"text": messages.for_quote(svc.find(Quote, quote_id, "Quote"))["text"]})
+
+
+@bp.post("/quotes/<quote_id>/message")
+@roles("counter_staff", "designer")
+def follow_up(quote_id):
+    quote = svc.find(Quote, quote_id, "Quote", lock=True)
+    messages.send(intake.chat_of(quote), messages.for_quote(quote), f"estimate:{quote.id}")
+    db.commit()
+    return ok()
 
 
 @bp.post("/quotes/<quote_id>/convert")
@@ -133,6 +156,7 @@ def convert(quote_id):
 
 
 @bp.get("/inbox")
+@roles("counter_staff", "designer")
 def inbox():
     """Chats that wait for a person come first."""
     sessions = list(
@@ -201,6 +225,7 @@ def give_to_bot(phone):
 
 
 @bp.get("/inbox/<phone>")
+@roles("counter_staff", "designer")
 def thread(phone):
     rows = list(
         db.scalars(
@@ -247,6 +272,14 @@ def reply(phone):
 @roles("counter_staff", "designer")
 def retry(message_id):
     whatsapp.retry(svc.find(WhatsAppMessage, message_id, "Message", lock=True))
+    db.commit()
+    return ok()
+
+
+@bp.post("/inbox/messages/<message_id>/arrived")
+@roles("counter_staff", "designer")
+def arrived(message_id):
+    whatsapp.arrived(svc.find(WhatsAppMessage, message_id, "Message", lock=True))
     db.commit()
     return ok()
 
@@ -298,5 +331,7 @@ def outbox_done(message_id, result):
 
 @bp.get("/stats")
 def stats():
+    if g.user.role == "machine_operator":
+        return ok({"needs_human": 0})
     unread = db.scalar(select(func.count(WhatsAppSession.id)).where(WhatsAppSession.needs_reply.is_(True)))
     return ok({"needs_human": unread})

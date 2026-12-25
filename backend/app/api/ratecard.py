@@ -79,8 +79,8 @@ def _addons(raw) -> list[dict]:
         raise AppError("Add-ons are not valid.")
     out = []
     for a in raw:
-        if a.get("per", "piece") not in ("sqft", "piece", "job"):
-            raise AppError("Add-on must be charged per sq.ft, piece or job.")
+        if a.get("per", "piece") not in pricing.ADDON_PER:
+            raise AppError("An add-on is charged per sq.ft, running foot, piece or job.")
         out.append(
             {
                 "name": text(a, "name", 60, "Name each add-on."),
@@ -101,6 +101,8 @@ def _apply(item: RateCardItem, d: dict) -> None:
     item.base_rate = pricing.num(d.get("base_rate") or 0, "Rate")
     item.min_chargeable_units = pricing.num(d.get("min_units") or 0, "Minimum")
     item.material_multiplier = pricing.num(d.get("multiplier") or 1, "Multiplier", strict=True)
+    if item.material_multiplier > 100:
+        raise AppError("The multiplier can be at most 100.")
     item.setup_fee = pricing.num(d.get("setup_fee") or 0, "Setup fee")
     item.tier_json = _tiers(item.pricing_type, d.get("tiers") or {})
     item.addons_json = _addons(d.get("addons") or [])
@@ -111,6 +113,7 @@ def _apply(item: RateCardItem, d: dict) -> None:
 
 
 @bp.get("/rate-card")
+@roles("counter_staff", "designer")
 def list_items():
     return ok(
         [item_json(i) for i in db.scalars(select(RateCardItem).order_by(RateCardItem.category, RateCardItem.name))]

@@ -36,7 +36,7 @@ def test_approval_writes_audit_and_moves_job(mcs, anon, new_job, tenants):
     assert len(t) >= 40
     page = anon.get(f"/public/proof/{t}")
     assert page["status"] == "pending" and "balance" not in str(page)
-    assert anon.client.get(f"/api/public/proof/{t}/page/0").mimetype == "image/png"
+    assert anon.client.get(f"/api/public/proof/{t}/page/0").mimetype == "image/jpeg"
     anon.get(f"/public/proof/{t}/page/9", 404)
     anon.post(f"/public/proof/{t}/approve", {}, 400)
     r = anon.client.post(

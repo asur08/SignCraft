@@ -48,13 +48,13 @@ def test_enquiry_lands_on_the_board_with_its_file(anon, mcs):
         height="4",
         unit="feet",
         quantity="2",
-        due_at="2099-01-10T11:30:00Z",
+        due_at="2029-01-10T11:30:00Z",
         notes="Shop name in red",
         attachment=(io.BytesIO(PNG), "logo.png"),
     )
     e = new_enquiries(mcs)["+919895200010"]
     assert e["summary"] == "Star Flex, 10 x 4 feet, 2 pcs"
-    assert e["category"] == "flex_signage" and e["notes"] == "Shop name in red" and e["due_at"].startswith("2099-01-10")
+    assert e["category"] == "flex_signage" and e["notes"] == "Shop name in red" and e["due_at"].startswith("2029-01-10")
     assert mcs.client.get(e["attachment"]).data == PNG
     titles = [n["title"] for n in mcs.get("/notifications")]
     assert "New online enquiry from Anitha" in titles

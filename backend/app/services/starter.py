@@ -6,7 +6,7 @@ def addon(name, rate, per):
 
 
 FLEX_ADDONS = [
-    addon("eyelets", 5, "piece"),
+    addon("eyelets", 5, "foot"),
     addon("wooden_frame", 18, "sqft"),
     addon("pasting", 10, "sqft"),
     addon("lamination", 12, "sqft"),

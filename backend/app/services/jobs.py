@@ -36,6 +36,7 @@ from .security import base_url
 from .tasks import enqueue, gave_up, handler
 
 REVIEW_DELAY = timedelta(hours=2)
+LINK_CHECK_EVERY, LINK_CHECKS = timedelta(days=1), 30
 COUNTER_MODES = ("upi_qr", "cash", "card", "bank_transfer")
 ZERO = Decimal("0.00")
 
@@ -116,6 +117,8 @@ def parse_due(value):
         raise AppError("Delivery date is not valid.")
     if d.tzinfo is None:
         raise AppError("Delivery date needs a time zone.")
+    if not 2020 <= d.year <= utcnow().year + 5:
+        raise AppError("Check the year of the delivery date.")
     return d
 
 
@@ -140,6 +143,7 @@ def create_job(
     gst_percent=18,
     hsn="",
     request_key=None,
+    contact="",
 ) -> Job:
     require_open(whatsapp.current_tenant())
     if category not in CATEGORIES:
@@ -170,11 +174,22 @@ def create_job(
         payment_status="unpaid" if total else "paid",
         on_credit=False,
         request_key=request_key,
+        contact_name=contact,
     )
     db.add(job)
     db.flush()
     db.refresh(customer, ["total_orders"])
     return job
+
+
+def other_name(customer: Customer, typed: str) -> str:
+    """Two people can share a number. The customer keeps their saved name, and the job keeps the one just typed."""
+    typed = " ".join(typed.split())
+    return typed[:160] if typed.casefold() not in (customer.name.casefold(), customer.company_name.casefold()) else ""
+
+
+def greet(job: Job, customer: Customer) -> str:
+    return job.contact_name or customer.name
 
 
 def request_key(value) -> str | None:
@@ -377,6 +392,27 @@ def _razorpay_link(payload: dict) -> None:
     p.razorpay_payment_link_id, p.provider_url = razorpay.create_link(
         whatsapp.current_tenant(), job, customer, p.amount, f"{job.job_number}-{secrets.token_hex(4)}"
     )
+    enqueue("check_link", {"payment_id": str(p.id), "again": LINK_CHECKS}, LINK_CHECK_EVERY)
+
+
+@handler("check_link")
+def _check_link(payload: dict) -> None:
+    """Razorpay's own "paid" notice can get lost. Ask about an open link once a day, or when staff tap Check payment."""
+    p = db.scalar(select(Payment).where(Payment.id == uuid.UUID(payload["payment_id"])))
+    if p is None or not p.provider_url or p.status == "captured":
+        return
+    if done := razorpay.paid_on(whatsapp.current_tenant(), p.razorpay_payment_link_id):
+        capture_link(p.razorpay_payment_link_id, *done)
+    elif payload.get("again") and p.status == "pending":
+        enqueue("check_link", {**payload, "again": payload["again"] - 1}, LINK_CHECK_EVERY)
+
+
+def check_payment(p: Payment) -> bool:
+    """False when there is nothing to ask: the page only shows the shop's own UPI."""
+    if p.status == "pending" and p.provider_url:
+        enqueue("check_link", {"payment_id": str(p.id)})
+        return True
+    return False
 
 
 @gave_up("razorpay_link")
@@ -385,7 +421,7 @@ def _razorpay_down(payload: dict, error: str) -> None:
         Notification(
             kind="payment_link_failed",
             title="Razorpay is not answering",
-            body="The customer's payment page shows your own UPI instead. Check the keys in Agency settings.",
+            body="The customer's payment page shows your own UPI instead. Check the keys in Shop settings.",
         )
     )
 
@@ -498,12 +534,21 @@ def move_job(job: Job, status: str, *, machine=None, settlement: dict | None = N
 def ready_message(job: Job, link: str = "") -> str:
     tenant = whatsapp.current_tenant()
     customer = find(Customer, job.customer_id, "Customer")
-    lines = [f"Hi {customer.name}, your order {job.job_number} ({job.title}) is ready for pickup at {tenant.name}."]
+    lines = [
+        f"Hi {greet(job, customer)}, your order {job.job_number} ({job.title}) is ready for pickup at {tenant.name}."
+    ]
     lines += [f"Map: {tenant.google_maps_url}"] if tenant.google_maps_url else []
     lines += [f"Hours: {tenant.shop_hours}"] if tenant.shop_hours else []
     if job.balance_due > 0:
         lines.append(f"Balance due: {documents.inr(job.balance_due)}. Pay by UPI: {link or '(payment link)'}")
     return "\n".join(lines)
+
+
+def tell_ready(job: Job) -> None:
+    if job.status != "ready_pickup" or job.ready_sent_at:
+        raise AppError("The pickup message was already sent, or the job is not ready.", 409, "NOT_READY")
+    _announce_ready(job)
+    job.ready_sent_at = utcnow()
 
 
 def _announce_ready(job: Job) -> None:
@@ -513,7 +558,7 @@ def _announce_ready(job: Job) -> None:
         customer.phone_whatsapp,
         ready_message(job, link),
         template="order_ready",
-        params=[customer.name, job.job_number, documents.inr(job.balance_due), link or "Paid in full"],
+        params=[greet(job, customer), job.job_number, documents.inr(job.balance_due), link or "Paid in full"],
     )
 
 
@@ -583,6 +628,22 @@ def issue_invoice(job: Job) -> str:
     return job.invoice_pdf_url
 
 
+BIG_BILL = Decimal(50_000)  # from here on, a tax invoice must carry the customer's address
+
+
+def bill_gaps(job: Job) -> list[str]:
+    """What the tax rules want on this bill and is not there yet. Staff are asked, never stopped."""
+    tenant = whatsapp.current_tenant()
+    if job.invoice_number or not job.total_amount or not tax.charges_gst(tenant):
+        return []
+    customer, gaps = find(Customer, job.customer_id, "Customer"), []
+    if job.total_amount >= BIG_BILL and not customer.address:
+        gaps.append("Add the customer's address. Bills of ₹50,000 or more need it.")
+    if customer.gstin and any(not l["hsn"] for l in invoice_lines(job)):
+        gaps.append("Add the HSN or SAC code. This customer has a GSTIN and needs it on the bill.")
+    return gaps
+
+
 def _quote_of(job: Job) -> Quote | None:
     quote = db.scalar(select(Quote).where(Quote.id == job.quote_id)) if job.quote_id else None
     return quote if quote and quote.line_items_json else None
@@ -631,6 +692,7 @@ def invoice_lines(job: Job) -> list[dict]:
                 "detail": l.get("detail", ""),
                 "hsn": l.get("hsn") or codes.get(l.get("item_id"), ""),
                 "quantity": l["quantity"],
+                "unit": l.get("unit", "pcs"),
                 "taxable": D(l["taxable"]),
                 "percent": D(l["gst_percent"]),
                 "gst": D(l["gst"]),
@@ -638,7 +700,7 @@ def invoice_lines(job: Job) -> list[dict]:
             for l in quote.line_items_json
         ]
         if len(lines) > 1 or lines[0]["quantity"] == job.quantity:
-            if sum(l["taxable"] + l["gst"] for l in lines) != job.total_amount:  # the price was changed or discounted
+            if quote.total_amount != job.total_amount:  # the price was changed on the job
                 lines = [
                     {**l, "percent": l["gst_percent"]}
                     for l in pricing.apportion([{**l, "gst_percent": l["percent"]} for l in lines], job.total_amount)
@@ -653,6 +715,7 @@ def invoice_lines(job: Job) -> list[dict]:
             "detail": job.specifications_text,
             "hsn": job.hsn_code,
             "quantity": job.quantity,
+            "unit": "pcs",
             "taxable": taxable,
             "percent": percent,
             "gst": job.gst_amount,
@@ -685,6 +748,8 @@ def add_artwork(
     print_pdf: bytes | None = None,
     print_svg: bytes | None = None,
     bulk_rows: int = 0,
+    merge: dict | None = None,
+    tell: bool = True,
 ) -> ArtworkVersion:
     """New version: stamp a proof, pull the job back to proof stage and message the client."""
     import hashlib
@@ -696,30 +761,35 @@ def add_artwork(
         proof.build_proof, proof_source or data, "proof.pdf" if proof_source else filename, tenant.name
     )
     last = latest_artwork(job.id)
+    source = storage.save(data, "artwork", storage.ext_of(filename))
+    ready = source if print_pdf is data else storage.save(print_pdf, "print", "pdf") if print_pdf else ""
     art = ArtworkVersion(
         job_id=job.id,
         version_number=(last.version_number if last else 0) + 1,
-        source_file_url=storage.save(data, "artwork", storage.ext_of(filename)),
+        source_file_url=source,
         proof_watermarked_url=storage.save(proof_pdf, "proofs", "pdf"),
-        proof_pages_json=[storage.save(p, "proofs", "png") for p in pages],
-        print_ready_pdf_url=storage.save(print_pdf, "print", "pdf") if print_pdf else "",
+        proof_pages_json=[storage.save(p, "proofs", "jpg") for p in pages],
+        print_ready_pdf_url=ready,
         print_ready_svg_url=storage.save(print_svg, "print", "svg") if print_svg else "",
         artwork_hash=hashlib.sha256(print_pdf or data).hexdigest(),
         is_bulk_merge=bool(bulk_rows),
         bulk_row_count=bulk_rows,
         approval_token=secrets.token_urlsafe(32),
         approval_status="pending",
+        merge_json=merge or {},
     )
     db.add(art)
     job.status = "proof_sent"
     db.flush()
+    if not tell:
+        return art
     customer = find(Customer, job.customer_id, "Customer")
     url = proof_url(art)
     whatsapp.send(
         customer.phone_whatsapp,
-        f"Hi {customer.name}, please check the proof (v{art.version_number}) for {job.title} and approve it: {url}",
+        f"Hi {greet(job, customer)}, please check the proof (v{art.version_number}) for {job.title} and approve it: {url}",
         template="proof_ready",
-        params=[customer.name, job.title, url],
+        params=[greet(job, customer), job.title, url],
     )
     return art
 
@@ -875,7 +945,9 @@ def convert_quote(
     )
     quote.status = "converted"
     ask = (
-        pricing.money(pricing.num(amount, "Advance", strict=True)) if amount else pricing.money(quote.total_amount / 2)
+        pricing.money(pricing.num(amount, "Advance", strict=True))
+        if amount
+        else pricing.whole_rupees(quote.total_amount / 2)
     )
     if ask > quote.total_amount:
         raise AppError("The advance cannot be more than the total.")

@@ -20,7 +20,6 @@ SITE_DOMAIN=$domain
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 SECRET_KEY=$(openssl rand -hex 32)
 ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
-PLATFORM_RAZORPAY_WEBHOOK_SECRET=$(openssl rand -hex 24)
 VALUES
   )
   mv "$env_file.partial" "$env_file"

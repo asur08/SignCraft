@@ -27,7 +27,7 @@ REASONS = {
     131056: "too many messages went to this number. Wait a few minutes",
     130429: "WhatsApp is busy. Wait a few minutes",
     132001: "the message template is not approved at Meta yet",
-    190: "the WhatsApp access token has expired. Enter a new one in Agency settings",
+    190: "the WhatsApp access token has expired. Enter a new one in Shop settings",
 }
 MEDIA_NAMES = {"image": "Photo", "sticker": "Sticker", "audio": "Voice note", "video": "Video", "document": "File"}
 MEDIA_EXT = {
@@ -75,7 +75,15 @@ def current_tenant() -> Tenant:
 
 
 def send(
-    phone: str, body: str, *, buttons=None, document: str = "", filename: str = "", template: str = "", params=None
+    phone: str,
+    body: str,
+    *,
+    buttons=None,
+    document: str = "",
+    filename: str = "",
+    template: str = "",
+    params=None,
+    about: str = "",
 ) -> WhatsAppMessage:
     """Queue one message. `template` is the approved template used when the reply window has closed."""
     kind = "buttons" if buttons else "document" if document else "text"
@@ -92,6 +100,7 @@ def send(
             "filename": filename,
             "template": template,
             "params": params or [],
+            **({"about": about} if about else {}),
         },
     )
     db.add(msg)
@@ -166,15 +175,56 @@ def _deliver(payload: dict) -> None:
     msg = db.scalar(select(WhatsAppMessage).where(WhatsAppMessage.id == payload["message_id"]))
     if msg is None or msg.status != "queued":
         return
-    tenant = current_tenant()
-    r = httpx.post(
+    if msg.payload_json.get("trying"):  # the app stopped in the middle of an earlier try
+        _unsure(msg)
+        return
+    tenant, body = current_tenant(), _graph_payload(msg)
+    url, token = (
         f"{GRAPH}/{cfg().graph_version}/{tenant.whatsapp_phone_number_id}/messages",
-        headers={"Authorization": f"Bearer {decrypt(tenant.whatsapp_access_token_encrypted)}"},
-        json=_graph_payload(msg),
-        timeout=20,
+        decrypt(tenant.whatsapp_access_token_encrypted),
     )
+    _trying(msg, True)
+    try:
+        r = httpx.post(url, headers={"Authorization": f"Bearer {token}"}, json=body, timeout=20)
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):  # it never left
+        _trying(msg, False)
+        raise
+    except httpx.TransportError:  # it left, and no answer came
+        _unsure(msg)
+        return
+    if r.status_code >= 400:
+        _trying(msg, False)
     _check(r)
     msg.provider_message_id = r.json()["messages"][0]["id"]
+    msg.status = "sent"
+
+
+def _trying(msg: WhatsAppMessage, on: bool) -> None:
+    """Saved at once, so a second try after a crash knows the first may have gone out."""
+    msg.payload_json = {
+        **{k: v for k, v in msg.payload_json.items() if k != "trying"},
+        **({"trying": True} if on else {}),
+    }
+    db.commit()
+
+
+def _unsure(msg: WhatsAppMessage) -> None:
+    """Sending again could reach the customer twice, so a person looks first."""
+    msg.status = "unsure"
+    msg.payload_json = {k: v for k, v in msg.payload_json.items() if k != "trying"}
+    db.add(
+        Notification(
+            kind="message_unsure",
+            title=f"A WhatsApp message to {who(msg.customer_phone)} may have been sent",
+            body=f"WhatsApp did not answer. Look on the shop's phone, then mark it or send it again.\n{msg.body[:200]}",
+            chat=msg.customer_phone,
+        )
+    )
+
+
+def arrived(msg: WhatsAppMessage) -> None:
+    if msg.status != "unsure":
+        raise AppError("This message is not waiting for a check.", 409, "NOT_UNSURE")
     msg.status = "sent"
 
 
@@ -207,6 +257,7 @@ def mark_failed(msg: WhatsAppMessage, code=None) -> None:
             kind="message_failed",
             title=f"WhatsApp message to {who(msg.customer_phone)} was not delivered",
             body=f"Reason: {_reason(code)}.\n{msg.body[:200]}",
+            chat=msg.customer_phone,
         )
     )
 
@@ -220,7 +271,7 @@ def _send_failed(payload: dict, error: str) -> None:
 
 
 def retry(msg: WhatsAppMessage) -> None:
-    if msg.direction != "out" or msg.status != "failed":
+    if msg.direction != "out" or msg.status not in ("failed", "unsure"):
         raise AppError("Only a message that failed can be sent again.", 409, "NOT_FAILED")
     msg.payload_json = {k: v for k, v in msg.payload_json.items() if k != "error"}
     msg.status = "simulated" if cfg().is_sandbox else "queued"
@@ -303,5 +354,6 @@ def _media_lost(payload: dict, error: str) -> None:
             kind="media_failed",
             title=f"A file from {who(msg.customer_phone)} could not be saved",
             body=f"Reason: {why}. Ask the customer to send it again.",
+            chat=msg.customer_phone,
         )
     )

@@ -40,14 +40,13 @@ sql postgres "CREATE DATABASE $check"
 mv "$work" "$dir/$stamp"
 find "$dir" -mindepth 1 -maxdepth 1 -type d -name '20*' -mtime +14 -exec rm -rf {} +
 missing=0
-if [ "$(setting STORAGE_BACKEND)" != s3 ]; then
-  keys=$(sql "$check" "SELECT source_file_url FROM artwork_versions UNION SELECT proof_watermarked_url FROM artwork_versions
-    UNION SELECT print_ready_pdf_url FROM artwork_versions UNION SELECT invoice_pdf_url FROM jobs
-    UNION SELECT receipt_pdf_url FROM payments UNION SELECT pdf_url FROM quotes")
-  while read -r key; do
-    [ -z "$key" ] || [ -f "$dir/files/$key" ] || { echo "Missing file: $key"; missing=1; }
-  done <<< "$keys"
-fi
+keys=$(sql "$check" "SELECT source_file_url FROM artwork_versions UNION SELECT proof_watermarked_url FROM artwork_versions
+  UNION SELECT print_ready_pdf_url FROM artwork_versions UNION SELECT invoice_pdf_url FROM jobs
+  UNION SELECT receipt_pdf_url FROM payments UNION SELECT pdf_url FROM quotes
+  UNION SELECT logo_key FROM tenants")
+while read -r key; do
+  [ -z "$key" ] || [ -f "$dir/files/$key" ] || { echo "Missing file: $key"; missing=1; }
+done <<< "$keys"
 
 if [ -n "$remote" ]; then
   rclone copy "$dir" "$remote" --exclude 'partial-*/**'

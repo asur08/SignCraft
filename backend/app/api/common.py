@@ -6,9 +6,13 @@ from flask import g, jsonify, request
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 
+from ..clean import clean
+from ..engines import photo
+from ..engines.limits import heavy
 from ..engines.pricing import to_json
 from ..errors import AppError
 from ..services import jobs as job_service
+from ..services import messages
 from ..services import storage
 from ..services.security import base_url
 
@@ -23,12 +27,12 @@ def body() -> dict:
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         raise AppError("Send a JSON object.")
-    return data
+    return clean(data)
 
 
 def text(data: dict, key: str, limit: int, required: str = "") -> str:
     value = data.get(key)
-    value = "" if value is None else str(value).strip()
+    value = "" if value is None else clean(str(value)).strip()
     if required and not value:
         raise AppError(required)
     if len(value) > limit:
@@ -75,13 +79,38 @@ def upload(field: str, allowed: tuple[str, ...], required=True) -> tuple[bytes, 
         if required:
             raise AppError("Choose a file first.")
         return None
-    ext = storage.ext_of(f.filename)
+    ext, name = storage.ext_of(f.filename), f.filename
     data = f.read()
+    if ext in ("heic", "heif") and "jpg" in allowed and data[4:8] == b"ftyp":  # iPhone photos
+        data, name, ext = heavy(photo.to_jpeg, data), name.rsplit(".", 1)[0] + ".jpg", "jpg"
     if ext not in allowed:
         raise AppError(f"Use one of these file types: {', '.join(allowed)}.")
     if not data or (MAGIC[ext] and not data.startswith(MAGIC[ext])):
         raise AppError("The file does not match its type or is empty.")
-    return data, f.filename
+    return data, clean(name)
+
+
+def shop_json(t) -> dict:
+    """What every customer page shows about the shop."""
+    logo = f"/api/public/logo/{t.slug}?v={t.logo_key[-12:-4]}" if t.logo_key else ""
+    return {"name": t.name, "color": t.primary_color, "phone": t.phone, "logo": logo}
+
+
+PAGE = 50
+
+
+def page_of(query):
+    """One page of a list, newest first, from ?page=1 on. A full page means there may be more."""
+    try:
+        n = min(max(int(request.args.get("page", 1)), 1), 10_000)
+    except ValueError:
+        n = 1
+    return query.limit(PAGE).offset((n - 1) * PAGE)
+
+
+def like(words: str) -> str:
+    """Typed words for ILIKE, with its own wildcards made harmless."""
+    return "%" + words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def iso(d):
@@ -113,6 +142,7 @@ def artwork_json(a):
         "version": a.version_number,
         "status": a.approval_status,
         "is_bulk": a.is_bulk_merge,
+        "can_repeat": bool(a.merge_json),
         "rows": a.bulk_row_count,
         "proof_link": job_service.proof_url(a),
         "proof_pdf": file_url(a.proof_watermarked_url),
@@ -130,7 +160,19 @@ def artwork_json(a):
     }
 
 
+MONEY = ("total", "paid", "balance", "payment_status", "gst", "cancelled_bills", "on_credit", "invoiced_at")
+MONEY += ("invoice_number", "invoice", "track_link", "hsn_code")
+
+
 def job_json(j, customer, art=None):
+    data = _job_json(j, customer, art)
+    if g.user.role == "machine_operator":  # what to make and when, not what it costs or who to call
+        data = {k: v for k, v in data.items() if k not in MONEY}
+        data["customer"] = {k: data["customer"][k] for k in ("id", "name", "company_name")}
+    return data
+
+
+def _job_json(j, customer, art=None):
     return {
         "id": str(j.id),
         "number": j.job_number,
@@ -148,6 +190,8 @@ def job_json(j, customer, art=None):
         "gst": j.gst_amount,
         "hsn_code": j.hsn_code,
         "ready_sent_at": iso(j.ready_sent_at),
+        "contact_name": j.contact_name,
+        "track_link": messages.track_url(j),
         "cancelled_bills": [
             {
                 "number": b["number"],
@@ -177,6 +221,7 @@ def payment_json(p):
         "mode": p.payment_mode,
         "status": p.status,
         "link_id": p.razorpay_payment_link_id,
+        "can_check": p.status == "pending" and bool(p.provider_url),
         "link": f"{base_url()}/pay/{p.razorpay_payment_link_id}" if ours else p.link_url,
         "paid_at": iso(p.paid_at),
         "note": p.note,

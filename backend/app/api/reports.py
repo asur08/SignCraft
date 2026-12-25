@@ -12,10 +12,10 @@ from sqlalchemy import select
 from ..db import db
 from ..engines.pricing import money
 from ..errors import AppError
-from ..models import Customer, Job, Payment, RateCardItem
+from ..models import ArtworkVersion, Customer, Job, Payment, Quote, RateCardItem, utcnow
 from ..services import gst as tax
-from ..services import whatsapp
-from .common import ok, roles
+from ..services import messages, whatsapp
+from .common import iso, ok, roles
 
 bp = Blueprint("reports", __name__)
 ZERO = Decimal("0.00")
@@ -53,6 +53,56 @@ def setup():
     )
 
 
+def _row(kind: str, thing, number: str, title: str, customer: Customer, amount, since) -> dict:
+    return {
+        "kind": kind,
+        "id": str(thing.id),
+        "number": number,
+        "title": title,
+        "customer": customer.name,
+        "phone": customer.phone_whatsapp,
+        "amount": amount,
+        "since": iso(since),
+    }
+
+
+def _todo() -> list[dict]:
+    """Everything that waits for a call or a message, the most pressing kind first."""
+    now = utcnow()
+    job_rows = lambda *where, order: db.execute(
+        select(Job, Customer).join(Customer, Customer.id == Job.customer_id).where(*where).order_by(order).limit(50)
+    )
+    open_job = Job.status.not_in(("ready_pickup", "delivered", "cancelled"))
+    late = job_rows(open_job, Job.due_at < now, order=Job.due_at)
+    out = [_row("late", j, j.job_number, j.title, c, j.balance_due, j.due_at) for j, c in late]
+    newest = (
+        select(ArtworkVersion)
+        .where(ArtworkVersion.approval_status == "pending", ArtworkVersion.created_at < now - timedelta(hours=12))
+        .order_by(ArtworkVersion.created_at)
+        .limit(200)
+    )
+    waiting = {a.job_id: a for a in db.scalars(newest)}
+    for j, c in job_rows(Job.id.in_(waiting), Job.status == "proof_sent", order=Job.created_at):
+        out.append(_row("proof", j, j.job_number, j.title, c, ZERO, waiting[j.id].created_at))
+    quotes = db.execute(
+        select(Quote, Customer)
+        .join(Customer, Customer.id == Quote.customer_id)
+        .where(Quote.status == "sent", Quote.updated_at < now - timedelta(days=1))
+        .where(Quote.created_at > now - timedelta(days=14))
+        .order_by(Quote.created_at.desc())
+        .limit(50)
+    )
+    for q, c in quotes:
+        name = q.line_items_json[0]["name"] if q.line_items_json else ""
+        out.append(_row("estimate", q, q.quote_number, name, c, q.total_amount, q.updated_at))
+    for j, c in job_rows(
+        Job.balance_due > 0, Job.status.in_(("ready_pickup", "delivered")), order=Job.balance_due.desc()
+    ):
+        out.append(_row("payment", j, j.job_number, j.title, c, j.balance_due, j.delivered_at or j.updated_at))
+    told = messages.last_sent([f"{r['kind']}:{r['id']}" for r in out])
+    return [{**r, "reminded_at": iso(told.get(f"{r['kind']}:{r['id']}"))} for r in out]
+
+
 @bp.get("/reports/today")
 @roles("counter_staff")
 def today():
@@ -84,6 +134,7 @@ def today():
     )
     return ok(
         {
+            "todo": _todo(),
             "received": received,
             "total": sum(received.values(), ZERO),
             "refunded": refunded,

@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 
+from ..clean import clean
 from ..db import db
 from ..engines import pricing
 from ..errors import AppError
@@ -47,7 +48,7 @@ def menu() -> list[dict]:
 
 
 def _clean(value, limit: int) -> str:
-    return ("" if value is None else str(value)).strip()[:limit]
+    return clean("" if value is None else str(value)).strip()[:limit]
 
 
 def _number(value, label: str) -> Decimal | None:
@@ -93,6 +94,10 @@ def submit(d: dict, file: tuple[bytes, str] | None, ip: str) -> Enquiry:
         unit = _clean(d.get("unit"), 10) or "feet"
         if unit not in pricing.FEET_PER_UNIT:
             raise AppError("Choose feet, inches, cm or mm.")
+        if (width is None) != (height is None):
+            raise AppError(f"Enter the {'height' if height is None else 'width'} too.")
+        if width:
+            pricing.square_feet(width, height, unit)  # refuses a size nobody can print
     size = _clean(d.get("size"), 60)
     if size and (item is None or size not in intake.size_options(item)):
         raise AppError("Choose a size from the list.")

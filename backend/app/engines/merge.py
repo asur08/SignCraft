@@ -4,7 +4,7 @@ import copy
 import io
 import re
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pymupdf
 from lxml import etree
@@ -44,6 +44,7 @@ class MergeResult:
     sheets: int = 0
     per_sheet: int = 0
     utilization: float = 0.0
+    tags: list[str] = field(default_factory=list)
     cut_lines: int = 0
 
 
@@ -186,12 +187,21 @@ def run_template(data: bytes, filename: str, rows: list[dict], opts) -> tuple["M
         notes: list[str] = []
         rows = _checked_rows(template_tags(template), rows, opts.name_field, notes)
         result = merge(template, rows, opts)
+        result.tags = template_tags(template)
     finally:
         textshape.use_font(b"")
     result.warnings[:0] = notes
     # Clients check one name per page, so the proof uses pieces even when the print file is nested.
     flat = result.pdf if not opts.nest else S.merge_pdfs([S.svg_to_pdf(s) for s in result.piece_svgs])
     return result, flat
+
+
+def one_plate(data: bytes, filename: str, row: dict, opts, tenant_name: str) -> bytes:
+    """One plate as a stamped picture, for a customer who is correcting a name."""
+    from . import proof
+
+    _, flat = run_template(data, filename, [row], replace(opts, nest=False))
+    return proof.build_proof(flat, "plate.pdf", tenant_name)[0][0]
 
 
 def template_tags(root) -> list[str]:

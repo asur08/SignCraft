@@ -110,7 +110,7 @@ def _many(data: bytes, tenant_name: str, count: int):
 
 
 def build_proof(data: bytes, filename: str, tenant_name: str) -> tuple[list[bytes], bytes]:
-    """(stamped page PNGs, proof PDF = grid sheets, and each page on its own for a short list)."""
+    """(stamped page JPEGs, light enough for a phone; proof PDF = grid sheets, and each page on its own for a short list)."""
     count = 0
     if filename.lower().endswith(".pdf"):
         try:
@@ -125,11 +125,11 @@ def build_proof(data: bytes, filename: str, tenant_name: str) -> tuple[list[byte
         raw = rasterize(data, filename)
         sheets = grid_sheets(raw) if len(raw) > 1 else []
         images = (watermark(p, tenant_name) for p in (*sheets, *raw))
-    doc, pngs = pymupdf.open(), []
+    doc, stamped = pymupdf.open(), []
     for img in images:
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=82)
         page = doc.new_page(width=img.width * 0.5, height=img.height * 0.5)
         page.insert_image(page.rect, stream=buf.getvalue())
-        pngs.append(png(img))
-    return pngs, doc.tobytes(deflate=True)
+        stamped.append(buf.getvalue())
+    return stamped, doc.tobytes(deflate=True)

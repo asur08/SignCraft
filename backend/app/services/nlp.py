@@ -54,7 +54,7 @@ RANGE = re.compile(r"\d+\s*(?:-|–|to|or)\s*\d+", re.I)
 INCHES = re.compile(r"(\d+(?:\.\d+)?)\s*-?\s*(?:inch|in\b|\"|”|ഇഞ്ച്)", re.I)
 PACKS = re.compile(r"(?<![\d.,-])(\d{1,5})\s*(?:box|pack)(?:es|ets?|s)?\b", re.I)
 QTY = re.compile(
-    r"(?<![\d.-])(\d{1,6})(?!\d)\s*(?:pcs?|pieces?|nos?\.?|numbers?|qty|ennam|ennem|എണ്ണം|copies|(?:\w+ ){0,2}(?:memento|momento|troph|mug|plaque|medal|board|banner|badge|card|key ?chain|name ?plate))",
+    r"(?<![\d.-])(\d{1,6})(?!\d)\s*(?:pcs?|pieces?|nos?\.?|numbers?|qty|ennam|ennem|എണ്ണം|copies|(?:(?!adv|total|bal|rs)[^\W\d]+ ){0,2}(?:memento|momento|troph|mug|plaque|medal|board|banner|badge|card|key ?chain|name ?plate))",
     re.I,
 )
 DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
@@ -225,7 +225,7 @@ def due_date(text: str, now: datetime | None = None) -> datetime | None:
         weekday = DAYS[m.group(1)] if m else next((i for i, p in enumerate(LOCAL_DAYS) if re.search(p, low)), None)
         if weekday is not None:
             day = now.date() + timedelta(days=(weekday - now.weekday()) % 7 or 7)
-    if day is None:
+    if day is None or abs((day - now.date()).days) > 3 * 366:  # nobody orders for the year 9999
         return None
     t = re.search(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b", low)
     hour, minute = 18, 0
@@ -249,12 +249,58 @@ def normalize_phone(raw: str) -> str | None:
     return "+" + digits if 11 <= len(digits) <= 15 and digits[0] != "0" else None
 
 
-def _amount(pattern: str, text: str) -> str | None:
-    m = re.search(pattern + r"\s*(?:amount|paid)?\s*[:=-]?\s*" + AMOUNT, text, re.I)
-    if not m:
-        return None
-    value = float(m.group(1).replace(",", "") or 0) * (1000 if m.group(2) else 1)
-    return f"{value:.2f}"
+_LABELS = {
+    "total_amount": r"\btotal|\bamount|\bbill(?! ?book)|ആകെ",
+    "advance_paid": r"\badvance|\badv\b|അഡ്വാൻസ്",
+    "balance": r"\bbalance|\bbal\b|ബാക്കി",
+}
+
+
+def _amounts(text: str) -> tuple[dict, bool]:
+    """Money by the word next to it, on either side: "advance 1000" and "1000 advance". (found, is it doubtful)."""
+    text = re.sub(r"(?:\+?91[\s-]?)?\b[6-9]\d{4}[\s-]?\d{5}\b", " ", tidy_numbers(text))
+    text = DIM.sub(" ", MONTH_DAY.sub(" ", text))
+    text = re.sub(rf"\bsub[\s-]?total\W*{AMOUNT}", " ", text, flags=re.I)  # not what the customer pays
+    text = re.sub(r"\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b|\b\d{1,2}(?:[:.]\d{2})?\s*[ap]m\b", " ", text, flags=re.I)
+    text = QTY.sub(lambda m: m.group(0).lstrip("0123456789"), PACKS.sub(" ", text))
+    label = "|".join(f"(?P<{k}>{p})" for k, p in _LABELS.items())
+    tokens = []  # labels and numbers, in the order they were written; None where a comma or a new line parts them
+    for m in re.finditer(rf"{label}|(?P<n>{AMOUNT})|(?P<stop>[,;\n])", text, re.I):
+        if m.group("n"):
+            value = float(re.search(r"[\d,.]+", m.group("n")).group(0).replace(",", "")) * (
+                1000 if re.search(r"k$", m.group("n").strip(), re.I) else 1
+            )
+            tokens.append(value)
+        else:
+            tokens.append(None if m.group("stop") else m.lastgroup)
+
+    def read(step: int) -> dict:
+        used, out = set(), {}
+        for i, t in enumerate(tokens):
+            j = i + step
+            if isinstance(t, str) and t not in out and 0 <= j < len(tokens) and j not in used:
+                if isinstance(tokens[j], float):
+                    used.add(j)
+                    out[t] = tokens[j]
+        return out
+
+    after, before = read(1), read(-1)
+    found = before if len(before) > len(after) else {**before, **after} if not _clash(before, after) else after
+    doubtful = len(before) == len(after) > 0 and before != after
+    loose = [t for t in tokens if isinstance(t, float) and t not in found.values() and t >= 100]
+    if "total_amount" not in found:
+        if {"advance_paid", "balance"} <= set(found):
+            found["total_amount"], doubtful = found["advance_paid"] + found["balance"], True
+        elif len(loose) == 1 and loose[0] > found.get("advance_paid", 0):
+            found["total_amount"], doubtful = loose[0], True
+    if found.get("advance_paid", 0) > found.get("total_amount", float("inf")):
+        doubtful = True
+    return {k: f"{v:.2f}" for k, v in found.items() if k != "balance"}, doubtful
+
+
+def _clash(a: dict, b: dict) -> bool:
+    """The same number read for two different words."""
+    return any(v == w and k != x for k, v in a.items() for x, w in b.items())
 
 
 def parse_job(text: str) -> dict:
@@ -277,6 +323,7 @@ def parse_job(text: str) -> dict:
     skip = r"total|advance|adv\b|deliver|g ?pay|balance|\b[6-9]\d{9}\b"
     specs = [p for p in parts[1:] if not re.search(skip, p, re.I)]
     due = due_date(text)
+    money, unsure = _amounts(text)
     rules = {
         "customer_name": head if len(head) <= 80 and not quantity(head) else None,
         "phone": phone(text),
@@ -284,8 +331,8 @@ def parse_job(text: str) -> dict:
         "category": detect_category(text),
         "quantity": quantity(text),
         "specifications": ", ".join(specs) or None,
-        "total_amount": _amount(r"(?:\btotal|\bamount|\bbill|ആകെ)", text),
-        "advance_paid": _amount(r"(?:advance|adv)", text),
+        "total_amount": money.get("total_amount"),
+        "advance_paid": money.get("advance_paid"),
         "payment_mode": mode,
         "due_at": due.isoformat() if due else None,
     }
@@ -299,4 +346,7 @@ def parse_job(text: str) -> dict:
         smart.pop("category", None)
     if smart.get("payment_mode") not in ("upi_qr", "cash", "card", "bank_transfer"):
         smart.pop("payment_mode", None)
-    return {k: smart.get(k, rules[k]) for k in JOB_FIELDS}
+    doubtful = [k for k in ("total_amount", "advance_paid") if unsure and rules[k] and k not in smart]
+    if several(text) and rules["quantity"]:
+        doubtful.append("quantity")
+    return {**{k: smart.get(k, rules[k]) for k in JOB_FIELDS}, "doubtful": doubtful}

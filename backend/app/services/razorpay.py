@@ -1,7 +1,8 @@
-"""Razorpay payment links, subscriptions and UPI QR."""
+"""Razorpay payment links and UPI QR."""
 
 import io
 import secrets
+from decimal import Decimal
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -20,7 +21,7 @@ def _post(path: str, key_id: str, secret: str, body: dict) -> dict:
         return r.json()
     except httpx.HTTPError as exc:
         raise AppError(
-            "Razorpay did not accept the request. Check the keys in Agency settings.", 502, "PAYMENT_PROVIDER"
+            "Razorpay did not accept the request. Check the keys in Shop settings.", 502, "PAYMENT_PROVIDER"
         ) from exc
 
 
@@ -50,6 +51,24 @@ def create_link(tenant, job, customer, amount, reference: str) -> tuple[str, str
         },
     )
     return data["id"], data["short_url"]
+
+
+def paid_on(tenant, link_id: str) -> tuple[str, Decimal] | None:
+    """(payment id, amount) when Razorpay says this link was paid."""
+    try:
+        r = httpx.get(
+            f"{API}/payment_links/{link_id}",
+            auth=(tenant.razorpay_key_id, decrypt(tenant.razorpay_key_secret_encrypted)),
+            timeout=20,
+        )
+        r.raise_for_status()
+        data = r.json()
+        if data["status"] != "paid":
+            return None
+        done = next(p for p in data["payments"] if p.get("status") == "captured")
+        return str(done["payment_id"]), Decimal(int(done["amount"])) / 100
+    except (httpx.HTTPError, KeyError, TypeError, ValueError, StopIteration) as exc:
+        raise AppError("Razorpay did not answer the check. Try again later.", 502, "PAYMENT_PROVIDER") from exc
 
 
 def cancel_link(tenant, link_id: str) -> None:

@@ -86,7 +86,7 @@ def test_roles_on_money(app, new_job):
     from tests.conftest import login
 
     j, op = new_job(), login(app, "operator@mcskochi.in")
-    op.post(f"/jobs/{j['id']}/move", {"status": "designing"})
+    op.post(f"/jobs/{j['id']}/move", {"status": "designing"}, 403)
     op.post(f"/jobs/{j['id']}/payments", {"amount": 1, "mode": "cash"}, 403)
     op.post(f"/jobs/{j['id']}/move", {"status": "delivered", "settlement": {"mode": "cash"}}, 403)
     login(app, "designer@mcskochi.in").get("/settings", 403)

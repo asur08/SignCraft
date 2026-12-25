@@ -10,7 +10,7 @@ from ..services import enquiries as svc
 from ..services import razorpay, whatsapp
 from ..services.jobs import find
 from ..services.security import base_url
-from .common import body, file_url, iso, limiter, ok, quote_json, roles, upload
+from .common import body, file_url, iso, limiter, ok, quote_json, roles, shop_json, upload
 
 bp = Blueprint("enquiries", __name__)
 
@@ -34,12 +34,7 @@ def form(slug):
     with tenant_scope(tenant.id):
         return ok(
             {
-                "tenant": {
-                    "name": tenant.name,
-                    "color": tenant.primary_color,
-                    "phone": tenant.phone,
-                    "tagline": tenant.tagline,
-                },
+                "tenant": {**shop_json(tenant), "tagline": tenant.tagline},
                 "accepting": svc.accepting(tenant),
                 "items": svc.menu(),
             }
@@ -87,6 +82,7 @@ def enquiry_json(e: Enquiry) -> dict:
 
 
 @bp.get("/enquiries")
+@roles("counter_staff", "designer")
 def list_enquiries():
     q = select(Enquiry)
     if request.args.get("status", "new") != "all":

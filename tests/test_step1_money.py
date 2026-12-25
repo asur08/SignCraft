@@ -218,13 +218,16 @@ def test_link_paid_after_the_bill_gets_a_receipt(mcs, new_job):
 def test_bill_date_is_the_day_it_was_made(tenants, mcs, new_job):
     from datetime import datetime, timezone
 
+    import pymupdf
+
     from app.services import documents
 
     class C:
         name = company_name = address = gstin = ""
         phone_whatsapp = "+919895000000"
 
-    text = documents._header(tenants["mcs-kochi"], "Bill", "1", C, at=datetime(2026, 3, 31, 19, 0, tzinfo=timezone.utc))
+    sheet = documents._start(tenants["mcs-kochi"], "Bill", "1", C, at=datetime(2026, 3, 31, 19, 0, tzinfo=timezone.utc))
+    text = pymupdf.open(stream=sheet.finish(), filetype="pdf")[0].get_text()
     assert "01 Apr 2026" in text  # already April in India
 
 

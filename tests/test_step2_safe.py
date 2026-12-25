@@ -120,7 +120,7 @@ def test_trial_end_and_unpaid_stop_new_jobs_only(mcs, shop):
         (
             "+919833400006",
             {
-                "subscription_plan": "pro",
+                "subscription_plan": "paid",
                 "subscription_status": "past_due",
                 "past_due_since": utcnow() - timedelta(days=8),
             },

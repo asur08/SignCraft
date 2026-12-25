@@ -15,6 +15,7 @@ from ..models import Customer, Job, Notification, Quote, RateCardItem, WhatsAppM
 from . import documents, llm, nlp, storage, whatsapp
 from .security import public_file_url
 from . import gst as tax
+from .messages import track_url
 from .jobs import convert_quote, find, get_or_create_customer, next_number
 from .plan import locked
 from .whatsapp import is_phone
@@ -81,14 +82,14 @@ def _answer(session, text: str) -> str:
     """Plain questions the shop's saved details can answer, at any point in a chat."""
     tenant = whatsapp.current_tenant()
     if STATUS.search(text):
-        jobs = db.execute(
-            select(Job.job_number, Job.title, Job.status)
+        jobs = db.scalars(
+            select(Job)
             .join(Customer, Customer.id == Job.customer_id)
             .where(Customer.phone_whatsapp == session.customer_phone, Job.status.not_in(("delivered", "cancelled")))
             .order_by(Job.created_at.desc())
             .limit(5)
         )
-        return "\n".join(f"{n} {title}: {STAGE_WORDS[status]}." for n, title, status in jobs)
+        return "\n".join(f"{j.job_number} {j.title}: {STAGE_WORDS[j.status]}. {track_url(j)}" for j in jobs)
     if HOURS.search(text) and tenant.shop_hours:
         return f"We are open {tenant.shop_hours}."
     if WHERE.search(text) and tenant.address:
@@ -289,7 +290,14 @@ def _who(session) -> str:
 
 def _alert(session, title: str, body: str = "") -> None:
     session.needs_reply = True
-    db.add(Notification(kind="handover", title=title[:200], body=f"{_who(session)}{': ' + body if body else ''}"[:500]))
+    db.add(
+        Notification(
+            kind="handover",
+            title=title[:200],
+            body=f"{_who(session)}{': ' + body if body else ''}"[:500],
+            chat=session.customer_phone,
+        )
+    )
 
 
 def _to_staff(session, title: str, reply: str, body: str = "") -> None:
@@ -311,7 +319,9 @@ def _wait_for_staff(session, text: str, burst: bool) -> None:
 
 def _hot_lead(session, reason: str) -> None:
     db.add(
-        Notification(kind="hot_lead", title="Hot Custom Lead — Site Visit Required", body=f"{_who(session)}: {reason}")
+        Notification(
+            kind="hot_lead", title="Site visit needed", body=f"{_who(session)}: {reason}", chat=session.customer_phone
+        )
     )
     session.current_state, session.needs_reply = "human", True
     whatsapp.send(
@@ -400,13 +410,23 @@ def _send_quote(session, data: dict) -> None:
     )
 
 
-def send_estimate(quote, customer) -> None:
-    """Staff send a price. It goes to the chat it was asked in, and "yes" there confirms this estimate."""
-    session = db.scalar(
+def _asked_in(quote) -> WhatsAppSession | None:
+    return db.scalar(
         select(WhatsAppSession)
         .where(WhatsAppSession.collected_data_json["quote_id"].astext == str(quote.id))
         .with_for_update()
     )
+
+
+def chat_of(quote) -> str:
+    """The address the estimate went to."""
+    session = _asked_in(quote)
+    return session.customer_phone if session else find(Customer, quote.customer_id, "Customer").phone_whatsapp
+
+
+def send_estimate(quote, customer) -> None:
+    """Staff send a price. It goes to the chat it was asked in, and "yes" there confirms this estimate."""
+    session = _asked_in(quote)
     if session is None:
         session = _session(customer.phone_whatsapp, customer.name)
     quote.status = "sent"
@@ -458,7 +478,10 @@ def _confirm(session, quote_id: str, text: str) -> None:
     job, link = convert_quote(quote)
     session.current_state = "ordered"
     pay = f"\nPay the 50% advance of {documents.inr(link.amount)} here: {link.link_url}" if link else ""
-    whatsapp.send(session.customer_phone, f"Order confirmed! Your job number is {job.job_number}.{pay}")
+    whatsapp.send(
+        session.customer_phone,
+        f"Order confirmed! Your job number is {job.job_number}.{pay}\nFollow your order: {track_url(job)}",
+    )
     db.add(
         Notification(
             kind="order",
@@ -478,7 +501,14 @@ def _file_received(session, kind: str, burst: bool) -> None:
     if session.current_state in WITH_PEOPLE:
         _wait_for_staff(session, whatsapp.media_name(kind), burst)
         return
-    db.add(Notification(kind="customer_file", title=f"{whatsapp.media_name(kind)} from a customer", body=_who(session)))
+    db.add(
+        Notification(
+            kind="customer_file",
+            title=f"{whatsapp.media_name(kind)} from a customer",
+            body=_who(session),
+            chat=session.customer_phone,
+        )
+    )
     if kind in ("audio", "video"):  # the bot cannot listen
         _to_staff(
             session, "A customer sent a voice note or video", "Thank you! Our team will listen and reply here shortly."
@@ -525,8 +555,12 @@ def _start(session, text: str = "") -> None:
         _menu(session.customer_phone)
 
 
-def handle_message(phone: str, text: str, *, name: str = "", button_id: str = "", media: str = "") -> WhatsAppSession:
+def handle_message(
+    phone: str, text: str, *, name: str = "", button_id: str = "", media: str = "", for_staff: bool = False
+) -> WhatsAppSession:
     """Process one inbound message. The caller has already logged and de-duplicated it.
+
+    `for_staff` marks what the bot cannot read at all, such as a location or a contact.
 
     The bot asks its questions only at the start of a chat. Once there is a price, an order or a person in the chat,
     it acts on a clear yes and passes everything else to staff.
@@ -542,6 +576,8 @@ def handle_message(phone: str, text: str, *, name: str = "", button_id: str = ""
 
     if media and not text:
         _file_received(session, media, burst)
+    elif for_staff:
+        _wait_for_staff(session, text, burst)
     elif action == "confirm_order":
         _confirm(session, quote_id, text)
     elif not action and (reply := _answer(session, text)):

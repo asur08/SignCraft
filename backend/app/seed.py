@@ -294,7 +294,7 @@ def run() -> None:
         upi_id="demo.mcskochi@upi",
         google_maps_url="https://maps.google.com/?q=Providence+Junction+Kacheripady+Kochi",
         google_review_url="https://search.google.com/local/writereview?placeid=DEMO",
-        subscription_plan="pro",
+        subscription_plan="paid",
         whatsapp_phone_number_id="demo-mcs",
         whatsapp_app_secret_encrypted=encrypt("demo-app-secret"),
         whatsapp_verify_token_encrypted=encrypt("demo-verify"),

@@ -27,15 +27,15 @@ def test_flex_quote_to_job(mcs):
     assert "How many" in say(mcs, p, "6 x 4 feet")[-1]["body"]
     assert "When" in say(mcs, p, "2")[-1]["body"]
     last = say(mcs, p, "tomorrow 4pm")[-1]
-    assert "₹1,246.08" in last["body"] and [b["id"].split(":")[0] for b in last["buttons"]] == [
+    assert "₹1,246.00" in last["body"] and [b["id"].split(":")[0] for b in last["buttons"]] == [
         "confirm_order",
         "talk_designer",
     ]
     assert mcs.client.get(last["document"]).data.startswith(b"%PDF")
     last = say(mcs, p, "Confirm & Pay Advance", "confirm_order")[-1]
-    assert "₹623.04" in last["body"] and "/pay/" in last["body"]
+    assert "₹623.00" in last["body"] and "/pay/" in last["body"]
     job = next(j for j in mcs.get("/jobs") if j["customer"]["phone"] == p)
-    assert job["total"] == "1246.08" and job["due_at"]
+    assert job["total"] == "1246.00" and job["due_at"]
     assert "already confirmed" in say(mcs, p, "Confirm", "confirm_order")[-1]["body"]
     assert sum(j["customer"]["phone"] == p for j in mcs.get("/jobs")) == 1
 
@@ -43,7 +43,7 @@ def test_flex_quote_to_job(mcs):
 def test_one_shot_manglish(mcs):
     p = "+919800000002"
     last = say(mcs, p, "Star flex venam 10 x 4 adi, 1 ennam, naale 5pm")[-1]
-    assert "Estimate QT-" in last["body"] and "₹1,038.40" in last["body"]
+    assert "Estimate QT-" in last["body"] and "₹1,038.00" in last["body"]
 
 
 def test_trophy_sizes_and_slab(mcs):
@@ -60,7 +60,7 @@ def test_custom_item_raises_hot_lead(mcs):
     p = "+919800000004"
     last = say(mcs, p, "3D LED ACP signboard for my shop")[-1]
     assert "site visit" in last["body"]
-    assert any(n["title"] == "Hot Custom Lead — Site Visit Required" for n in mcs.get("/notifications"))
+    assert any(n["title"] == "Site visit needed" for n in mcs.get("/notifications"))
 
 
 def test_designer_handover_silences_bot_and_staff_reply(mcs):
@@ -155,27 +155,13 @@ def test_razorpay_webhook(anon, mcs, new_job):
     assert (j["paid"], j["balance"]) == ("8500.00", "0.00")
 
 
-def test_platform_billing_webhook_locks_and_unlocks(anon, hub):
-    sub = "sub_by_hand_1"  # plans are collected by hand now; an operator records the subscription
-    with system_scope():
-        shop = db.scalar(select(Tenant).where(Tenant.slug == "kochi-print-hub"))
-        shop.razorpay_subscription_id = sub
-        db.commit()
+def test_unpaid_plan_locks_after_seven_days_and_paid_unlocks(hub):
+    from app.admin import set_plan
 
-    def event(name, at):
-        body = json.dumps(
-            {"event": name, "created_at": at, "payload": {"subscription": {"entity": {"id": sub}}}}
-        ).encode()
-        return anon.client.post(
-            "/api/webhooks/razorpay-platform",
-            data=body,
-            headers={"X-Razorpay-Signature": sign("dev-only-not-secret", body)},
-        ).status_code
-
-    assert event("subscription.halted", 100) == 200
+    set_plan("kochi-print-hub", "unpaid")
     # A bad category gets 400 while the shop is open and 402 once it is locked, and saves nothing either way.
     new = {"customer_name": "A", "phone": "9895300001", "title": "t", "category": "nothing", "total_amount": 1}
-    hub.post("/jobs", new, 400)  # a failed charge gets seven days of grace
+    hub.post("/jobs", new, 400)  # seven days of grace
     with system_scope():
         shop = db.scalar(
             select(Tenant).where(Tenant.slug == "kochi-print-hub").execution_options(populate_existing=True)
@@ -184,10 +170,8 @@ def test_platform_billing_webhook_locks_and_unlocks(anon, hub):
         db.commit()
     assert hub.post("/jobs", new, 402)["code"] == "SUBSCRIPTION"
     hub.get("/jobs")
-    event("subscription.charged", 200)
+    set_plan("kochi-print-hub", "paid")
     hub.post("/jobs", new, 400)
-    event("subscription.halted", 100)  # replay
-    hub.post("/jobs", {}, 400)
 
 
 def test_live_payload_uses_template_outside_window(tenants):
@@ -257,9 +241,9 @@ def test_counter_quote_and_convert(mcs):
         "lines": [{"item_id": item["id"], "width": 10, "height": 10, "quantity": 1, "addons": ["eyelets"]}],
     }
     q = mcs.post("/quotes", d, 201)
-    assert q["total"] == "1421.90" and q["status"] == "sent"
+    assert q["total"] == "1652.00" and q["status"] == "sent"
     r = mcs.post(f"/quotes/{q['id']}/convert", {}, 201)
-    assert r["payment"]["amount"] == "710.95"
+    assert r["payment"]["amount"] == "826.00"
     mcs.post(f"/quotes/{q['id']}/convert", {}, 409)
     assert mcs.get("/stats")["needs_human"] >= 0
 
@@ -273,12 +257,7 @@ def test_sandbox_never_exists_in_production(monkeypatch):
         load_config(env="production")
     with pytest.raises(RuntimeError, match="SECRET_KEY"):
         load_config(database_url="postgresql+psycopg://u@db.example.com/x")  # APP_ENV forgotten
-    prod = {
-        "env": "production",
-        "secret_key": "s",
-        "encryption_key": Fernet.generate_key().decode(),
-        "platform_webhook_secret": "p",
-    }
+    prod = {"env": "production", "secret_key": "s", "encryption_key": Fernet.generate_key().decode()}
     with pytest.raises(RuntimeError, match="INTEGRATION_MODE"):
         load_config(**prod, integration_mode="sandbox")
     monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)

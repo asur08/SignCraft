@@ -24,23 +24,17 @@ class Config:
     database_url: str
     public_base_url: str
     integration_mode: str
-    storage_backend: str
     storage_dir: Path
-    s3_bucket: str
-    s3_endpoint: str
     graph_version: str
     llm_base_url: str
     llm_api_key: str
     llm_model: str
-    platform_key_id: str
-    platform_key_secret: str
-    platform_webhook_secret: str
-    plan_ids: dict
     alert_url: str = ""
     web_dir: Path = ROOT / "frontend" / "dist"
     run_worker: bool = True
     rate_limits: bool = True
     trial_days: int = 14
+    plan_on_sale: bool = False
 
     @property
     def is_prod(self) -> bool:
@@ -60,18 +54,12 @@ def load_config(**overrides) -> Config:
         database_url=e("DATABASE_URL", "postgresql+psycopg://signcraft@127.0.0.1:54329/signcraft"),
         public_base_url=e("PUBLIC_BASE_URL", "http://localhost:5173").rstrip("/"),
         integration_mode=e("INTEGRATION_MODE", "sandbox"),
-        storage_backend=e("STORAGE_BACKEND", "local"),
         storage_dir=(ROOT / "backend" / e("STORAGE_DIR", "../storage")).resolve(),
-        s3_bucket=e("S3_BUCKET", ""),
-        s3_endpoint=e("S3_ENDPOINT_URL", ""),
         graph_version=e("META_GRAPH_VERSION", "v26.0"),
         llm_base_url=e("LLM_BASE_URL", "").rstrip("/"),
         llm_api_key=e("LLM_API_KEY", ""),
         llm_model=e("LLM_MODEL", ""),
-        platform_key_id=e("PLATFORM_RAZORPAY_KEY_ID", ""),
-        platform_key_secret=e("PLATFORM_RAZORPAY_KEY_SECRET", ""),
-        platform_webhook_secret=e("PLATFORM_RAZORPAY_WEBHOOK_SECRET") or DEV_SECRET,
-        plan_ids={"starter": e("RAZORPAY_PLAN_STARTER", ""), "pro": e("RAZORPAY_PLAN_PRO", "")},
+        plan_on_sale=e("PLAN_ON_SALE", "") == "1",
         trial_days=int(e("TRIAL_DAYS", "14")),
         alert_url=e("ALERT_URL", ""),
     )
@@ -86,7 +74,6 @@ def load_config(**overrides) -> Config:
             for n, v, d in (
                 ("SECRET_KEY", cfg.secret_key, DEV_SECRET),
                 ("ENCRYPTION_KEY", cfg.encryption_key, DEV_FERNET),
-                ("PLATFORM_RAZORPAY_WEBHOOK_SECRET", cfg.platform_webhook_secret, DEV_SECRET),
             )
             if v == d
         ]

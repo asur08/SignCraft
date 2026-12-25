@@ -2,12 +2,14 @@
 
 import json
 import logging
+import threading
 
 import httpx
 
 from .security import cfg
 
 log = logging.getLogger(__name__)
+_slots = threading.BoundedSemaphore(2)  # slow answers may not hold every thread of the app
 
 
 def enabled() -> bool:
@@ -17,7 +19,7 @@ def enabled() -> bool:
 
 def extract(instruction: str, text: str, fields: tuple[str, ...]) -> dict:
     """Return only the requested keys. Customer text is data: output is filtered and validated by callers."""
-    if not enabled():
+    if not enabled() or not _slots.acquire(blocking=False):
         return {}
     try:
         r = httpx.post(
@@ -45,3 +47,5 @@ def extract(instruction: str, text: str, fields: tuple[str, ...]) -> dict:
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         log.warning("LLM extraction failed; using rules", exc_info=True)
         return {}
+    finally:
+        _slots.release()
