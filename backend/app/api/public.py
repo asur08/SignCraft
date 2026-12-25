@@ -1,10 +1,11 @@
 """No-login pages: proof approval, UPI payment, signed file links."""
+
 from flask import Blueprint, Response, request
 from sqlalchemy import select
 
 from ..db import db, system_scope, tenant_scope
 from ..errors import AppError
-from ..models import ArtworkVersion, Customer, Job, Notification, Payment, ProofAuditEvent, Tenant, utcnow
+from ..models import ArtworkVersion, Customer, Job, Notification, Payment, ProofAuditEvent, utcnow
 from ..services import jobs as svc
 from ..services import documents, razorpay, storage, whatsapp
 from ..services.security import read_file_token
@@ -38,9 +39,16 @@ def _open_for_decision(art: ArtworkVersion) -> tuple[Job, ArtworkVersion]:
 
 
 def _audit(art, action, note=""):
-    db.add(ProofAuditEvent(artwork_version_id=art.id, action=action, client_ip=request.remote_addr or "",
-                           user_agent=(request.user_agent.string or "")[:400], artwork_version_hash=art.artwork_hash,
-                           note=note))
+    db.add(
+        ProofAuditEvent(
+            artwork_version_id=art.id,
+            action=action,
+            client_ip=request.remote_addr or "",
+            user_agent=(request.user_agent.string or "")[:400],
+            artwork_version_hash=art.artwork_hash,
+            note=note,
+        )
+    )
 
 
 @bp.get("/public/proof/<token>")
@@ -49,12 +57,24 @@ def view(token):
     art = _artwork(token)
     with tenant_scope(art.tenant_id):
         job, tenant = svc.find(Job, art.job_id, "Job"), whatsapp.current_tenant()
-        return ok({"tenant": {"name": tenant.name, "color": tenant.primary_color, "phone": tenant.phone},
-                   "job": {"number": job.job_number, "title": job.title, "specs": job.specifications_text,
-                           "quantity": job.quantity, "due_at": iso(job.due_at)},
-                   "version": art.version_number, "status": art.approval_status, "pages": len(art.proof_pages_json),
-                   "superseded": svc.latest_artwork(job.id).id != art.id, "approved_at": iso(art.approved_at),
-                   "feedback": art.client_feedback})
+        return ok(
+            {
+                "tenant": {"name": tenant.name, "color": tenant.primary_color, "phone": tenant.phone},
+                "job": {
+                    "number": job.job_number,
+                    "title": job.title,
+                    "specs": job.specifications_text,
+                    "quantity": job.quantity,
+                    "due_at": iso(job.due_at),
+                },
+                "version": art.version_number,
+                "status": art.approval_status,
+                "pages": len(art.proof_pages_json),
+                "superseded": svc.latest_artwork(job.id).id != art.id,
+                "approved_at": iso(art.approved_at),
+                "feedback": art.client_feedback,
+            }
+        )
 
 
 @bp.get("/public/proof/<token>/page/<int:n>")
@@ -63,8 +83,11 @@ def page(token, n):
     art = _artwork(token)
     if not 0 <= n < len(art.proof_pages_json):
         raise AppError("Page not found", 404, "NOT_FOUND")
-    return Response(storage.load(art.proof_pages_json[n], art.tenant_id), mimetype="image/png",
-                    headers={"Cache-Control": "private, max-age=3600"})
+    return Response(
+        storage.load(art.proof_pages_json[n], art.tenant_id),
+        mimetype="image/png",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 @bp.post("/public/proof/<token>/approve")
@@ -81,11 +104,20 @@ def approve(token):
         _audit(art, "approved")
         svc.move_job(job, "approved_production")
         customer = svc.find(Customer, job.customer_id, "Customer")
-        whatsapp.send(customer.phone_whatsapp, f"Approved: {job.title} v{art.version_number}. We will start work on "
-                      f"{job.job_number} soon. Thank you!", template="proof_approved", params=[job.title, job.job_number])
-        db.add(Notification(kind="approved", job_id=job.id,
-                            title=f"{job.job_number} approved, ready for machine"
-                            + (". No advance yet" if job.total_amount and not job.amount_paid else "")))
+        whatsapp.send(
+            customer.phone_whatsapp,
+            f"Approved: {job.title} v{art.version_number}. We will start work on {job.job_number} soon. Thank you!",
+            template="proof_approved",
+            params=[job.title, job.job_number],
+        )
+        db.add(
+            Notification(
+                kind="approved",
+                job_id=job.id,
+                title=f"{job.job_number} approved, ready for machine"
+                + (". No advance yet" if job.total_amount and not job.amount_paid else ""),
+            )
+        )
         db.commit()
         return ok({"status": "approved", "approved_at": iso(art.approved_at)})
 
@@ -103,8 +135,14 @@ def changes(token):
             art.feedback_attachment_url = storage.save(file[0], "feedback", storage.ext_of(file[1]))
         _audit(art, "changes_requested", note)
         job.status = "designing"
-        db.add(Notification(kind="changes", title=f"{job.job_number}: client wants changes to v{art.version_number}",
-                            body=note[:500], job_id=job.id))
+        db.add(
+            Notification(
+                kind="changes",
+                title=f"{job.job_number}: client wants changes to v{art.version_number}",
+                body=note[:500],
+                job_id=job.id,
+            )
+        )
         db.commit()
         return ok({"status": "changes_requested"})
 
@@ -115,8 +153,12 @@ CLAIMED = "Customer says they have paid"
 def _payment(link_id: str) -> Payment:
     with system_scope():
         # Our page keeps its address when Razorpay's own id replaces the token.
-        p = db.scalar(select(Payment).where(
-            (Payment.razorpay_payment_link_id == link_id) | Payment.link_url.endswith("/pay/" + link_id, autoescape=True)))
+        p = db.scalar(
+            select(Payment).where(
+                (Payment.razorpay_payment_link_id == link_id)
+                | Payment.link_url.endswith("/pay/" + link_id, autoescape=True)
+            )
+        )
     if p is None:
         raise AppError("This payment link is not valid.", 404, "NOT_FOUND")
     return p
@@ -133,9 +175,14 @@ def claim(link_id):
         if p.status == "pending" and p.note != CLAIMED and job.balance_due > 0:
             p.note = CLAIMED
             customer = svc.find(Customer, job.customer_id, "Customer")
-            db.add(Notification(kind="payment_claimed", title=f"Check {job.job_number}: {customer.name} says they paid",
-                                body=f"{documents.inr(p.amount)}. Look in your bank app, then tap Received on the job.",
-                                job_id=job.id))
+            db.add(
+                Notification(
+                    kind="payment_claimed",
+                    title=f"Check {job.job_number}: {customer.name} says they paid",
+                    body=f"{documents.inr(p.amount)}. Look in your bank app, then tap Received on the job.",
+                    job_id=job.id,
+                )
+            )
             db.commit()
         return ok()
 
@@ -148,10 +195,21 @@ def pay_page(link_id):
         job, tenant = svc.find(Job, p.job_id, "Job"), whatsapp.current_tenant()
         live = p.status == "pending" and job.balance_due > 0
         uri = razorpay.upi_uri(tenant, p.amount, job.job_number) if live else ""
-        return ok({"tenant": {"name": tenant.name, "color": tenant.primary_color, "phone": tenant.phone},
-                   "job": {"number": job.job_number, "title": job.title}, "amount": p.amount, "status": p.status,
-                   "payable": live, "cancelled": job.status == "cancelled",
-                   "claimed": p.note == CLAIMED, "online_url": p.provider_url if live else "", "upi_uri": uri, "upi_id": tenant.upi_id if live else "", "qr": razorpay.qr_svg(uri)})
+        return ok(
+            {
+                "tenant": {"name": tenant.name, "color": tenant.primary_color, "phone": tenant.phone},
+                "job": {"number": job.job_number, "title": job.title},
+                "amount": p.amount,
+                "status": p.status,
+                "payable": live,
+                "cancelled": job.status == "cancelled",
+                "claimed": p.note == CLAIMED,
+                "online_url": p.provider_url if live else "",
+                "upi_uri": uri,
+                "upi_id": tenant.upi_id if live else "",
+                "qr": razorpay.qr_svg(uri),
+            }
+        )
 
 
 @bp.get("/public/files/<token>")

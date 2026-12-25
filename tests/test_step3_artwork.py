@@ -1,4 +1,5 @@
 """Long name lists, other programs' drawings, fonts and cut lines."""
+
 import io
 import json
 
@@ -24,9 +25,13 @@ def test_tag_cut_across_tspans_is_filled():
     assert r.warnings == [] and b"{{" not in r.svg and r.svg.count(b"<path") == 1
 
 
-@pytest.mark.parametrize("body", [
-    '<flowRoot><flowPara>{{name}}</flowPara></flowRoot><text x="1" y="9">{{rank}}</text>',
-    '<text x="1" y="9">{{</text><text x="9" y="9">name}}</text>'])
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<flowRoot><flowPara>{{name}}</flowPara></flowRoot><text x="1" y="9">{{rank}}</text>',
+        '<text x="1" y="9">{{</text><text x="9" y="9">name}}</text>',
+    ],
+)
 def test_drawings_that_would_lose_names_are_refused(body):
     with pytest.raises(AppError, match="names would be lost"):
         run(body, [{"name": "A"}])
@@ -66,10 +71,16 @@ def test_long_list_gets_sheets_not_pages():
 
 def test_shop_font(mcs):
     from app.engines.textshape import FONT_DIR
+
     font = (FONT_DIR / "Latin-Bold.ttf").read_bytes()
     mcs.form("/bulk/font", {"file": (io.BytesIO(b"\x00\x01\x00\x00junk"), "a.ttf")}, 400)
     assert mcs.form("/bulk/font", {"file": (io.BytesIO(font), "shop.ttf")})["name"] == "shop.ttf"
-    out = mcs.form("/bulk/merge", {"template": (io.BytesIO(svg('<text x="5" y="25">{{name}}</text>')), "t.svg"),
-                                   "rows": json.dumps([{"name": "Anu"}])})
+    out = mcs.form(
+        "/bulk/merge",
+        {
+            "template": (io.BytesIO(svg('<text x="5" y="25">{{name}}</text>')), "t.svg"),
+            "rows": json.dumps([{"name": "Anu"}]),
+        },
+    )
     assert out["rows"] == 1
     assert mcs.call("delete", "/bulk/font")["name"] == ""

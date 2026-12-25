@@ -1,4 +1,5 @@
 """Local simulators. Registered only in sandbox mode outside production; they run the real handlers."""
+
 import uuid
 
 from flask import Blueprint, g
@@ -18,8 +19,13 @@ bp = Blueprint("sandbox", __name__)
 @bp.post("/whatsapp")
 def message():
     d = body()
-    done = ingest(text(d, "phone", 160, "Enter a phone number."), text(d, "text", 4000, "Type a message."),
-                  text(d, "name", 160), f"sandbox-{uuid.uuid4()}", text(d, "button_id", 80))
+    done = ingest(
+        text(d, "phone", 160, "Enter a phone number."),
+        text(d, "text", 4000, "Type a message."),
+        text(d, "name", 160),
+        f"sandbox-{uuid.uuid4()}",
+        text(d, "button_id", 80),
+    )
     if not done:
         raise AppError("Enter a valid phone number.")
     return ok()

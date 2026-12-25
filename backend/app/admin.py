@@ -1,9 +1,10 @@
 """Commands for whoever runs the server. There is no email service yet, so a forgotten owner password is reset here.
 
-    python -m app.admin reset-password owner@shop.example
-    python -m app.admin set-trial shop-slug 30        # trial ends 30 days from now
-    python -m app.admin set-trial shop-slug none      # no end date (pilot shops)
+python -m app.admin reset-password owner@shop.example
+python -m app.admin set-trial shop-slug 30        # trial ends 30 days from now
+python -m app.admin set-trial shop-slug none      # no end date (pilot shops)
 """
+
 import secrets
 import sys
 from datetime import timedelta

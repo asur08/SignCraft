@@ -1,11 +1,12 @@
 """Step 1 of the plan: bills that fit each kind of shop, staff logins that can be switched off, and a trial that ends."""
+
 import re
 from datetime import timedelta
 
 import pymupdf
 from sqlalchemy import select
 
-from tests.conftest import H, Api
+from tests.conftest import Api
 
 PASSWORD = "long-enough-1"
 SLABS = {"Std": [{"min": 1, "max": None, "rate": "1180"}]}
@@ -36,13 +37,24 @@ def deliver(api, job):
 
 
 def job(api, phone, total="1180", **kw):
-    return api.post("/jobs", {"customer_name": "Biju", "phone": phone, "title": "Shop board",
-                              "category": "trophies_mementos", "total_amount": total, **kw}, 201)
+    return api.post(
+        "/jobs",
+        {
+            "customer_name": "Biju",
+            "phone": phone,
+            "title": "Shop board",
+            "category": "trophies_mementos",
+            "total_amount": total,
+            **kw,
+        },
+        201,
+    )
 
 
 def tenant_row(app, email, **changes):
     from app.db import db, system_scope
     from app.models import Tenant
+
     with app.app_context(), system_scope():
         t = db.scalar(select(Tenant).where(Tenant.email == email))
         for key, value in changes.items():
@@ -61,6 +73,7 @@ def test_shop_without_gstin_gets_a_plain_bill_with_yearly_numbers(app, monkeypat
     for word in ("Tax invoice", "Bill of supply", "CGST", "IGST", "Place of supply"):
         assert word not in text
     from app.services import gst
+
     monkeypatch.setattr(gst, "financial_year", lambda now=None: "2099-00")  # April: a new year starts again at 1
     assert deliver(api, job(api, "9895100003"))["invoice_number"] == "INV/2099-00/0001"
 
@@ -68,10 +81,23 @@ def test_shop_without_gstin_gets_a_plain_bill_with_yearly_numbers(app, monkeypat
 def test_composition_shop_gets_bill_of_supply_without_gst(app):
     api = shop(app, "compo@bills.example", gstin="32ABCDE1234F1Z5", gst_composition=True)
     assert api.get("/auth/me")["tenant"]["charges_gst"] is False
-    item = api.post("/rate-card", {"name": "Board", "category": "trophies_mementos", "pricing_type": "tiered_unit",
-                                   "gst_percent": 18, "hsn_code": "4911", "tiers": SLABS}, 201)
-    q = api.post("/quotes", {"customer_name": "Biju", "phone": "9895100011",
-                             "lines": [{"item_id": item["id"], "quantity": 1}]}, 201)
+    item = api.post(
+        "/rate-card",
+        {
+            "name": "Board",
+            "category": "trophies_mementos",
+            "pricing_type": "tiered_unit",
+            "gst_percent": 18,
+            "hsn_code": "4911",
+            "tiers": SLABS,
+        },
+        201,
+    )
+    q = api.post(
+        "/quotes",
+        {"customer_name": "Biju", "phone": "9895100011", "lines": [{"item_id": item["id"], "quantity": 1}]},
+        201,
+    )
     assert q["gst"] == "0.00" and q["total"] == "1180.00"
     j = deliver(api, api.post(f"/quotes/{q['id']}/convert", {"advance": False}, 201)["job"])
     text = pdf_text(api, j["invoice"])
@@ -81,18 +107,42 @@ def test_composition_shop_gets_bill_of_supply_without_gst(app):
 
 def test_regular_shop_tax_invoice_has_hsn_place_and_right_tax(app):
     api = shop(app, "regular@bills.example", gstin="32ABCDE1234F1Z5")
-    item = api.post("/rate-card", {"name": "Board", "category": "trophies_mementos", "pricing_type": "tiered_unit",
-                                   "gst_percent": 18, "hsn_code": "4911", "tiers": SLABS}, 201)
+    item = api.post(
+        "/rate-card",
+        {
+            "name": "Board",
+            "category": "trophies_mementos",
+            "pricing_type": "tiered_unit",
+            "gst_percent": 18,
+            "hsn_code": "4911",
+            "tiers": SLABS,
+        },
+        201,
+    )
     assert item["hsn_code"] == "4911"
-    q = api.post("/quotes", {"customer_name": "Ravi", "phone": "9895100021",
-                             "lines": [{"item_id": item["id"], "quantity": 2}]}, 201)
-    customer = api.call("patch", f"/customers/{q['customer']['id']}", 200,
-                        {"name": "Ravi", "state_code": "29", "address": "MG Road, Bengaluru"})
+    q = api.post(
+        "/quotes",
+        {"customer_name": "Ravi", "phone": "9895100021", "lines": [{"item_id": item["id"], "quantity": 2}]},
+        201,
+    )
+    customer = api.call(
+        "patch",
+        f"/customers/{q['customer']['id']}",
+        200,
+        {"name": "Ravi", "state_code": "29", "address": "MG Road, Bengaluru"},
+    )
     assert customer["state_code"] == "29"
     j = deliver(api, api.post(f"/quotes/{q['id']}/convert", {"advance": False}, 201)["job"])
     text = pdf_text(api, j["invoice"])
-    for part in ("Tax invoice", "HSN/SAC", "4911", "Place of supply: Karnataka (29)", "IGST 18%",
-                 "MG Road, Bengaluru", "reverse charge: No"):
+    for part in (
+        "Tax invoice",
+        "HSN/SAC",
+        "4911",
+        "Place of supply: Karnataka (29)",
+        "IGST 18%",
+        "MG Road, Bengaluru",
+        "reverse charge: No",
+    ):
         assert part in text, part
     assert "CGST" not in text
     local = deliver(api, job(api, "9895100022", gst_percent=18, hsn_code="998912"))
@@ -102,12 +152,27 @@ def test_regular_shop_tax_invoice_has_hsn_place_and_right_tax(app):
 
 def test_bad_codes_are_refused(app):
     api = shop(app, "codes@bills.example", gstin="32ABCDE1234F1Z5")
-    base = {"name": "Board", "category": "trophies_mementos", "pricing_type": "tiered_unit", "gst_percent": 18,
-            "tiers": SLABS}
+    base = {
+        "name": "Board",
+        "category": "trophies_mementos",
+        "pricing_type": "tiered_unit",
+        "gst_percent": 18,
+        "tiers": SLABS,
+    }
     for bad in ("49", "49A1", "4911123"):
         api.post("/rate-card", {**base, "hsn_code": bad}, 400)
-    api.post("/jobs", {"customer_name": "B", "phone": "9895100031", "title": "x", "category": "trophies_mementos",
-                       "total_amount": "100", "hsn_code": "abcd"}, 400)
+    api.post(
+        "/jobs",
+        {
+            "customer_name": "B",
+            "phone": "9895100031",
+            "title": "x",
+            "category": "trophies_mementos",
+            "total_amount": "100",
+            "hsn_code": "abcd",
+        },
+        400,
+    )
     c = job(api, "9895100032")["customer"]
     api.call("patch", f"/customers/{c['id']}", 400, {"name": "B", "state_code": "99"})
 
@@ -151,14 +216,24 @@ def test_changing_your_password_logs_out_other_devices(app):
 
 def test_trial_ends_and_then_only_reading_and_billing_work(app):
     from app.models import utcnow
+
     api = shop(app, "trial@bills.example")
     tenant = api.get("/auth/me")["tenant"]
     assert tenant["trial_ends_at"] and tenant["trial_over"] is False
     job(api, "9895100041")
     tenant_row(app, "trial@bills.example", trial_ends_at=utcnow() - timedelta(minutes=1))
     assert api.get("/auth/me")["tenant"]["trial_over"] is True
-    r = api.post("/jobs", {"customer_name": "B", "phone": "9895100042", "title": "x",
-                           "category": "trophies_mementos", "total_amount": "100"}, 402)
+    r = api.post(
+        "/jobs",
+        {
+            "customer_name": "B",
+            "phone": "9895100042",
+            "title": "x",
+            "category": "trophies_mementos",
+            "total_amount": "100",
+        },
+        402,
+    )
     assert r["code"] == "TRIAL_ENDED"
     assert len(api.get("/jobs")) == 1
     api.post("/auth/password", {"current_password": PASSWORD, "new_password": "another-pass-1"})

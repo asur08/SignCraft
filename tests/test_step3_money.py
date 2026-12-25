@@ -1,4 +1,5 @@
 """Estimates with many items and discounts, bills and credit notes, the monthly file, today's money, pay claims."""
+
 import io
 from datetime import datetime
 from decimal import Decimal
@@ -13,8 +14,10 @@ JOB = {"customer_name": "Step Three", "title": "Sign", "category": "uv_gifts", "
 
 
 def test_discount_keeps_each_rate():
-    lines = [{"taxable": D(1000), "gst": D(180), "total": D(1180), "gst_percent": D(18), "requires_site_visit": False},
-             {"taxable": D(1000), "gst": D(50), "total": D(1050), "gst_percent": D(5), "requires_site_visit": False}]
+    lines = [
+        {"taxable": D(1000), "gst": D(180), "total": D(1180), "gst_percent": D(18), "requires_site_visit": False},
+        {"taxable": D(1000), "gst": D(50), "total": D(1050), "gst_percent": D(5), "requires_site_visit": False},
+    ]
     out = pricing.price_quote(lines, D(223))
     assert out["total_amount"] == D("2007.00")
     for line, rate in zip(out["lines"], (18, 5)):
@@ -23,14 +26,25 @@ def test_discount_keeps_each_rate():
 
 def test_many_items_extra_line_discount_and_paid_advance(mcs):
     item = next(i for i in mcs.get("/rate-card") if i["pricing_type"] == "per_sqft")
-    lines = [{"item_id": item["id"], "width": 6, "height": 4, "quantity": 1},
-             {"name": "Fitting at site", "amount": 500, "quantity": 1, "gst_percent": 5}]
+    lines = [
+        {"item_id": item["id"], "width": 6, "height": 4, "quantity": 1},
+        {"name": "Fitting at site", "amount": 500, "quantity": 1, "gst_percent": 5},
+    ]
     full = mcs.post("/quotes/calculate", {"lines": lines})
     less = mcs.post("/quotes/calculate", {"lines": lines, "discount": 100})
     assert D(full["total_amount"]) - D(less["total_amount"]) == 100
     q = mcs.post("/quotes", {"lines": lines, "discount": 100, "customer_name": "Disc", "phone": "9833500001"}, 201)
-    job = mcs.post(f"/quotes/{q['id']}/convert", {"advance": "paid", "amount": 300, "mode": "cash", "title": "Shop board",
-                                                  "due_at": "2027-01-05T10:00:00+05:30"}, 201)["job"]
+    job = mcs.post(
+        f"/quotes/{q['id']}/convert",
+        {
+            "advance": "paid",
+            "amount": 300,
+            "mode": "cash",
+            "title": "Shop board",
+            "due_at": "2027-01-05T10:00:00+05:30",
+        },
+        201,
+    )["job"]
     assert job["title"] == "Shop board" and job["paid"] == "300.00" and job["due_at"] and job["total"] == q["total"]
     billed = mcs.post(f"/jobs/{job['id']}/invoice", None)
     assert billed["invoice_number"]

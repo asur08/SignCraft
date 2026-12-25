@@ -50,7 +50,7 @@ def test_text_never_exceeds_container(name):
 
 def test_short_text_keeps_size_and_long_text_wraps():
     assert merge.fit_text("Ann", 10, 100, 2, True, True) == (["Ann"], 10, 1.0, "")
-    lines, *_ , note = merge.fit_text("Venkatanarayanan Subrahmanian Namboothiripad Junior", 10, 60, 3.5, True, True)
+    lines, *_, note = merge.fit_text("Venkatanarayanan Subrahmanian Namboothiripad Junior", 10, 60, 3.5, True, True)
     assert len(lines) == 2 and "wrapped" in note
 
 
@@ -86,10 +86,12 @@ def test_pdf_template():
 
 
 def test_svg_is_sanitised():
-    evil = (b'<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg" '
-            b'xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9" onload="a()"><script>1</script>'
-            b'<image xlink:href="http://169.254.169.254/x"/><image xlink:href="file:///etc/passwd"/>'
-            b'<rect style="fill:url(http://x/y)" onclick="b()"/><text>&x;{{name}}</text></svg>')
+    evil = (
+        b'<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg" '
+        b'xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9" onload="a()"><script>1</script>'
+        b'<image xlink:href="http://169.254.169.254/x"/><image xlink:href="file:///etc/passwd"/>'
+        b'<rect style="fill:url(http://x/y)" onclick="b()"/><text>&x;{{name}}</text></svg>'
+    )
     out = svgtools.etree.tostring(svgtools.parse_svg(evil))
     for bad in (b"script", b"onload", b"onclick", b"169.254", b"passwd", b"http://x/y", b"root:"):
         assert bad not in out.replace(b'SYSTEM "file:///etc/passwd"', b"")
@@ -129,7 +131,8 @@ def test_vectorizer_traces_shape_not_background():
 def test_messy_paste():
     rows = datasource.parse_pasted(
         "*Winners:*\n1. Anjali Menon - 1st Prize - Dance\n2) ലക്ഷ്മി - Second - ഒപ്പന\n"
-        "[12/03, 4:15 pm] Priya: Joseph K | 3rd | Mime\n\n- Fathima Zahra")
+        "[12/03, 4:15 pm] Priya: Joseph K | 3rd | Mime\n\n- Fathima Zahra"
+    )
     assert [r["name"] for r in rows] == ["Anjali Menon", "ലക്ഷ്മി", "Joseph K", "Fathima Zahra"]
     assert rows[0] | {} == {"name": "Anjali Menon", "rank": "1st Prize", "category": "Dance", "serial": "1"}
     with pytest.raises(AppError):
@@ -151,8 +154,12 @@ def test_bulk_api_end_to_end(mcs, new_job):
     job = new_job()
 
     def send(status=201, **kw):
-        return mcs.form("/bulk/merge", {"template": (io.BytesIO(TEMPLATE), "t.svg"), "rows": json.dumps(ROWS),
-                                        "laser": "1", "nest": "1", **kw}, status)
+        return mcs.form(
+            "/bulk/merge",
+            {"template": (io.BytesIO(TEMPLATE), "t.svg"), "rows": json.dumps(ROWS), "laser": "1", "nest": "1", **kw},
+            status,
+        )
+
     out = send(job_id=job["id"])
     assert out["rows"] == 25 and out["artwork"]["pages"] == 27  # 2 grid sheets + 25 pages
     assert mcs.get(f"/jobs/{job['id']}")["status"] == "proof_sent"
@@ -163,8 +170,13 @@ def test_bulk_api_end_to_end(mcs, new_job):
     send(400, rows="[]")
     send(400, rows="oops")
     send(400, sheet_w="nan")
-    assert mcs.call("post", "/bulk/template", 200, data={"template": (io.BytesIO(TEMPLATE), "t.svg")},
-                    content_type="multipart/form-data")["tags"] == ["name", "rank", "category", "date"]
+    assert mcs.call(
+        "post",
+        "/bulk/template",
+        200,
+        data={"template": (io.BytesIO(TEMPLATE), "t.svg")},
+        content_type="multipart/form-data",
+    )["tags"] == ["name", "rank", "category", "date"]
     assert len(mcs.post("/bulk/parse-text", {"text": "A\nB"})["rows"]) == 2
     mcs.form("/bulk/parse-file", {"file": (io.BytesIO(b"x"), "a.exe")}, 400)
 

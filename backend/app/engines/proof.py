@@ -1,4 +1,5 @@
 """Watermarked raster proofs. Clients never receive the print-ready vectors."""
+
 import io
 import math
 
@@ -35,7 +36,8 @@ def watermark(img: Image.Image, tenant_name: str) -> Image.Image:
     layer = layer.rotate(30, resample=Image.BICUBIC)
     left, top = (diag - img.width) // 2, (diag - img.height) // 2
     return Image.alpha_composite(
-        img.convert("RGBA"), layer.crop((left, top, left + img.width, top + img.height))).convert("RGB")
+        img.convert("RGBA"), layer.crop((left, top, left + img.width, top + img.height))
+    ).convert("RGB")
 
 
 def rasterize(data: bytes, filename: str, px: int = PAGE_PX) -> list[Image.Image]:
@@ -63,11 +65,12 @@ def rasterize(data: bytes, filename: str, px: int = PAGE_PX) -> list[Image.Image
     return out
 
 
-def grid_sheets(pages: list[Image.Image], grid_rows: int = GRID_ROWS, thumb: int = THUMB,
-                first: int = 0) -> list[Image.Image]:
+def grid_sheets(
+    pages: list[Image.Image], grid_rows: int = GRID_ROWS, thumb: int = THUMB, first: int = 0
+) -> list[Image.Image]:
     per, sheets = GRID_COLS * grid_rows, []
     for start in range(0, len(pages), per):
-        chunk = pages[start:start + per]
+        chunk = pages[start : start + per]
         rows = math.ceil(len(chunk) / GRID_COLS)
         cell_h = int(thumb * min(1.4, pages[0].height / pages[0].width)) + 40
         sheet = Image.new("RGB", (GRID_COLS * thumb, rows * cell_h), "white")

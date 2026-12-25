@@ -1,4 +1,5 @@
 """The shop's shareable order form: customers send a request, staff check it and turn it into an estimate."""
+
 import io
 from datetime import timedelta
 
@@ -39,8 +40,18 @@ def test_form_lists_the_shops_items_without_prices(anon):
 
 def test_enquiry_lands_on_the_board_with_its_file(anon, mcs):
     flex = items(anon)["Star Flex"]
-    send(anon, phone="9895200010", item_id=flex["id"], width="10", height="4", unit="feet", quantity="2",
-         due_at="2099-01-10T11:30:00Z", notes="Shop name in red", attachment=(io.BytesIO(PNG), "logo.png"))
+    send(
+        anon,
+        phone="9895200010",
+        item_id=flex["id"],
+        width="10",
+        height="4",
+        unit="feet",
+        quantity="2",
+        due_at="2099-01-10T11:30:00Z",
+        notes="Shop name in red",
+        attachment=(io.BytesIO(PNG), "logo.png"),
+    )
     e = new_enquiries(mcs)["+919895200010"]
     assert e["summary"] == "Star Flex, 10 x 4 feet, 2 pcs"
     assert e["category"] == "flex_signage" and e["notes"] == "Shop name in red" and e["due_at"].startswith("2099-01-10")
@@ -49,15 +60,18 @@ def test_enquiry_lands_on_the_board_with_its_file(anon, mcs):
     assert "New online enquiry from Anitha" in titles
 
 
-@pytest.mark.parametrize("fields, message", [
-    ({"name": ""}, "Enter your name."),
-    ({"phone": "123"}, "valid WhatsApp number"),
-    ({"category": "flex_signage"}, "Tell us a little"),
-    ({}, "Choose what you need."),
-    ({"category": "cakes", "notes": "x"}, "Choose what you need."),
-    ({"category": "flex_signage", "notes": "x", "due_at": "2020-01-01T10:00:00Z"}, "already passed"),
-    ({"category": "flex_signage", "notes": "x", "quantity": "0"}, "Quantity"),
-])
+@pytest.mark.parametrize(
+    "fields, message",
+    [
+        ({"name": ""}, "Enter your name."),
+        ({"phone": "123"}, "valid WhatsApp number"),
+        ({"category": "flex_signage"}, "Tell us a little"),
+        ({}, "Choose what you need."),
+        ({"category": "cakes", "notes": "x"}, "Choose what you need."),
+        ({"category": "flex_signage", "notes": "x", "due_at": "2020-01-01T10:00:00Z"}, "already passed"),
+        ({"category": "flex_signage", "notes": "x", "quantity": "0"}, "Quantity"),
+    ],
+)
 def test_form_checks_what_the_customer_typed(anon, fields, message):
     out = send(anon, 400, **{"phone": "9895200020", **fields})
     assert message in out["error"]
@@ -67,8 +81,10 @@ def test_size_and_unit_must_come_from_the_item(anon):
     named = items(anon)
     trophy, flex = named["Acrylic Star Trophy"], named["Star Flex"]
     assert "size from the list" in send(anon, 400, phone="9895200021", item_id=trophy["id"], size="99-inch")["error"]
-    assert "feet, inches" in send(anon, 400, phone="9895200021", item_id=flex["id"], width="2", height="3",
-                                  unit="yards")["error"]
+    assert (
+        "feet, inches"
+        in send(anon, 400, phone="9895200021", item_id=flex["id"], width="2", height="3", unit="yards")["error"]
+    )
     send(anon, phone="9895200021", item_id=trophy["id"], size=trophy["sizes"][0], quantity="12")
 
 
@@ -79,6 +95,7 @@ def test_bots_that_fill_the_hidden_field_are_ignored(anon, mcs):
 
 def test_one_number_cannot_flood_the_shop(anon, monkeypatch):
     from app.services import enquiries
+
     for _ in range(enquiries.PER_PHONE_PER_HOUR):
         send(anon, phone="9895200040", category="uv_gifts", notes="mug")
     assert send(anon, 429, phone="9895200040", category="uv_gifts", notes="mug")["code"] == "TOO_MANY"
@@ -100,8 +117,11 @@ def test_another_shops_item_is_refused(anon):
 
 
 def test_switched_off_item_is_refused(anon, mcs):
-    item = mcs.post("/rate-card", {"category": "uv_gifts", "name": "Old keychain", "pricing_type": "custom_quote",
-                                   "is_active": False}, 201)
+    item = mcs.post(
+        "/rate-card",
+        {"category": "uv_gifts", "name": "Old keychain", "pricing_type": "custom_quote", "is_active": False},
+        201,
+    )
     assert "not available" in send(anon, 400, phone="9895200051", item_id=item["id"])["error"]
 
 
@@ -131,8 +151,10 @@ def test_staff_can_pick_the_item_when_the_customer_was_not_sure(anon, mcs):
     e = new_enquiries(mcs)["+919895200070"]
     assert e["item_id"] is None and e["summary"] == "trophies mementos, 15 pcs"
     assert "Choose a rate card item" in mcs.post(f"/enquiries/{e['id']}/quote", {}, 400)["error"]
-    assert "site visit" in mcs.post(f"/enquiries/{e['id']}/quote",
-                                    {"item_id": named["3D LED ACP Signboard"]["id"]}, 400)["error"]
+    assert (
+        "site visit"
+        in mcs.post(f"/enquiries/{e['id']}/quote", {"item_id": named["3D LED ACP Signboard"]["id"]}, 400)["error"]
+    )
     trophy = named["Acrylic Star Trophy"]
     quote = mcs.post(f"/enquiries/{e['id']}/quote", {"item_id": trophy["id"], "size": trophy["sizes"][0]}, 201)["quote"]
     assert quote["lines"][0]["name"] == "Acrylic Star Trophy"

@@ -15,11 +15,24 @@ bp = Blueprint("ratecard", __name__)
 
 
 def item_json(i):
-    return {"id": str(i.id), "category": i.category, "name": i.name, "pricing_type": i.pricing_type,
-            "base_rate": i.base_rate, "min_units": i.min_chargeable_units, "multiplier": i.material_multiplier,
-            "setup_fee": i.setup_fee, "tiers": i.tier_json, "addons": i.addons_json, "gst_percent": i.gst_percent,
-            "hsn_code": i.hsn_code, "is_active": i.is_active,
-            "instant_price": i.instant_price, "pack_size": i.pack_size, "aliases": i.aliases}
+    return {
+        "id": str(i.id),
+        "category": i.category,
+        "name": i.name,
+        "pricing_type": i.pricing_type,
+        "base_rate": i.base_rate,
+        "min_units": i.min_chargeable_units,
+        "multiplier": i.material_multiplier,
+        "setup_fee": i.setup_fee,
+        "tiers": i.tier_json,
+        "addons": i.addons_json,
+        "gst_percent": i.gst_percent,
+        "hsn_code": i.hsn_code,
+        "is_active": i.is_active,
+        "instant_price": i.instant_price,
+        "pack_size": i.pack_size,
+        "aliases": i.aliases,
+    }
 
 
 def _tiers(kind: str, raw) -> dict:
@@ -41,9 +54,17 @@ def _slabs(size, slabs) -> list[dict]:
     """Slabs must start at 1 and meet with no gap or overlap; only the last may be open-ended."""
     if not isinstance(slabs, list) or not slabs or not all(isinstance(s, dict) for s in slabs):
         raise AppError(f"{size}: add at least one slab.")
-    out = sorted(({"min": pricing.quantity(s.get("min")),
-                   "max": pricing.quantity(s["max"]) if s.get("max") not in (None, "") else None,
-                   "rate": str(pricing.num(s.get("rate"), "Rate"))} for s in slabs), key=lambda s: s["min"])
+    out = sorted(
+        (
+            {
+                "min": pricing.quantity(s.get("min")),
+                "max": pricing.quantity(s["max"]) if s.get("max") not in (None, "") else None,
+                "rate": str(pricing.num(s.get("rate"), "Rate")),
+            }
+            for s in slabs
+        ),
+        key=lambda s: s["min"],
+    )
     expected = 1
     for i, s in enumerate(out):
         is_last = i == len(out) - 1
@@ -60,8 +81,13 @@ def _addons(raw) -> list[dict]:
     for a in raw:
         if a.get("per", "piece") not in ("sqft", "piece", "job"):
             raise AppError("Add-on must be charged per sq.ft, piece or job.")
-        out.append({"name": text(a, "name", 60, "Name each add-on."), "per": a.get("per", "piece"),
-                    "rate": str(pricing.num(a.get("rate"), "Add-on rate"))})
+        out.append(
+            {
+                "name": text(a, "name", 60, "Name each add-on."),
+                "per": a.get("per", "piece"),
+                "rate": str(pricing.num(a.get("rate"), "Add-on rate")),
+            }
+        )
     return out
 
 
@@ -86,7 +112,9 @@ def _apply(item: RateCardItem, d: dict) -> None:
 
 @bp.get("/rate-card")
 def list_items():
-    return ok([item_json(i) for i in db.scalars(select(RateCardItem).order_by(RateCardItem.category, RateCardItem.name))])
+    return ok(
+        [item_json(i) for i in db.scalars(select(RateCardItem).order_by(RateCardItem.category, RateCardItem.name))]
+    )
 
 
 @bp.post("/rate-card")
@@ -106,9 +134,20 @@ def starter():
     if db.scalar(select(RateCardItem.id).limit(1)):
         raise AppError("You already have items in your price list.", 409, "HAS_ITEMS")
     for category, name, kind, rate, minimum, tiers, addons, gst in RATES:
-        db.add(RateCardItem(category=category, name=name, pricing_type=kind, base_rate=rate, min_chargeable_units=minimum,
-                            tier_json=tiers, addons_json=addons, gst_percent=gst, is_active=False,
-                            pack_size=100 if "box of 100" in name else 1))
+        db.add(
+            RateCardItem(
+                category=category,
+                name=name,
+                pricing_type=kind,
+                base_rate=rate,
+                min_chargeable_units=minimum,
+                tier_json=tiers,
+                addons_json=addons,
+                gst_percent=gst,
+                is_active=False,
+                pack_size=100 if "box of 100" in name else 1,
+            )
+        )
     db.commit()
     return ok({"added": len(RATES)}, 201)
 

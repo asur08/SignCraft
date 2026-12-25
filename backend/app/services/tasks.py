@@ -1,4 +1,5 @@
 """DB-backed task queue and its worker thread."""
+
 import logging
 import threading
 from datetime import timedelta
@@ -25,21 +26,28 @@ def handler(kind: str):
     def register(fn):
         HANDLERS[kind] = fn
         return fn
+
     return register
 
 
 def gave_up(kind: str):
     """Register what to do, inside the shop's scope, once a task has failed for good: fn(payload, error)."""
+
     def register(fn):
         GAVE_UP[kind] = fn
         return fn
+
     return register
 
 
 def _give_up(task: BackgroundTask) -> None:
     task.status = "failed"
     if has_app_context():
-        alert(current_app.config["SC"].alert_url, "task", f"a background task ({task.kind}) failed for good. Check the logs.")
+        alert(
+            current_app.config["SC"].alert_url,
+            "task",
+            f"a background task ({task.kind}) failed for good. Check the logs.",
+        )
     if fn := GAVE_UP.get(task.kind):
         fn(task.payload_json, task.last_error)
 
@@ -96,7 +104,7 @@ def _execute(task_id, tenant_id, kind, payload):
         if hopeless or task.attempts >= MAX_ATTEMPTS:
             _give_up(task)
         else:
-            task.run_at = utcnow() + timedelta(seconds=30 * 2 ** task.attempts)
+            task.run_at = utcnow() + timedelta(seconds=30 * 2**task.attempts)
         db.commit()
 
 
@@ -110,7 +118,11 @@ def start_worker(app, interval: float = 2.0) -> threading.Event:
                     run_due()
                 except Exception as exc:
                     log.exception("Worker loop error")
-                    alert(app.config["SC"].alert_url, "worker", f"the background worker hit an error ({type(exc).__name__}).")
+                    alert(
+                        app.config["SC"].alert_url,
+                        "worker",
+                        f"the background worker hit an error ({type(exc).__name__}).",
+                    )
                 finally:
                     db.remove()
 

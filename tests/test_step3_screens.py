@@ -1,4 +1,5 @@
 """Warnings before sending, one pickup message, approval recorded by staff, search."""
+
 import io
 
 from PIL import Image

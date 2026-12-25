@@ -1,4 +1,5 @@
 """Laser pricing, GST rates, customer files, failed messages, refund reminders and the bot asking for help."""
+
 import dataclasses
 import json
 
@@ -26,6 +27,7 @@ def live(app, monkeypatch):
     from app.db import db, system_scope
     from app.models import Tenant
     from app.services import security
+
     with app.app_context(), system_scope():
         shop = db.scalar(select(Tenant).where(Tenant.slug == "mcs-kochi"))
         shop.whatsapp_access_token_encrypted = security.encrypt("test-token")
@@ -43,6 +45,7 @@ def live(app, monkeypatch):
 
         def __exit__(self, *_):
             return False
+
     monkeypatch.setattr(httpx, "post", lambda url, **kw: answer(url))
     monkeypatch.setattr(httpx, "get", lambda url, **kw: answer(url))
     monkeypatch.setattr(httpx, "stream", lambda method, url, **kw: Stream(answer(url)))
@@ -53,9 +56,14 @@ def live(app, monkeypatch):
 
 
 def hook(anon, value):
-    body = json.dumps({"entry": [{"changes": [{"value": {"metadata": {"phone_number_id": "demo-mcs"}, **value}}]}]}).encode()
-    r = anon.client.post("/api/webhooks/whatsapp/mcs-kochi", data=body,
-                         headers={"X-Hub-Signature-256": "sha256=" + sign("demo-app-secret", body)})
+    body = json.dumps(
+        {"entry": [{"changes": [{"value": {"metadata": {"phone_number_id": "demo-mcs"}, **value}}]}]}
+    ).encode()
+    r = anon.client.post(
+        "/api/webhooks/whatsapp/mcs-kochi",
+        data=body,
+        headers={"X-Hub-Signature-256": "sha256=" + sign("demo-app-secret", body)},
+    )
     assert r.status_code == 200
 
 
@@ -79,6 +87,7 @@ def failure(code, status=400):
 
 # --- laser ---------------------------------------------------------------------------------------------------------
 
+
 def test_bot_never_prices_laser_work(mcs):
     p = "+919800100001"
     for text in ("acrylic laser cutting", "3mm", "2 pcs"):
@@ -93,7 +102,10 @@ def test_bot_never_prices_laser_work(mcs):
 
 def test_laser_enquiry_needs_minutes(mcs, anon):
     item = next(i for i in mcs.get("/rate-card") if i["pricing_type"] == "sheet_laser")
-    anon.form("/public/enquiry/mcs-kochi", {"name": "L", "phone": "9800100002", "item_id": item["id"], "size": "3mm", "quantity": "1"})
+    anon.form(
+        "/public/enquiry/mcs-kochi",
+        {"name": "L", "phone": "9800100002", "item_id": item["id"], "size": "3mm", "quantity": "1"},
+    )
     e = next(x for x in mcs.get("/enquiries") if x["phone"] == "+919800100002")
     assert "laser minutes" in mcs.post(f"/enquiries/{e['id']}/quote", {}, 400)["error"]
     quote = mcs.post(f"/enquiries/{e['id']}/quote", {"sheets": "1", "minutes": "10"}, 201)["quote"]
@@ -101,6 +113,7 @@ def test_laser_enquiry_needs_minutes(mcs, anon):
 
 
 # --- GST -----------------------------------------------------------------------------------------------------------
+
 
 def test_twelve_percent_gst_is_gone(mcs, new_job):
     items = mcs.get("/rate-card")
@@ -116,14 +129,19 @@ def test_twelve_percent_gst_is_gone(mcs, new_job):
 
 # --- customer files ------------------------------------------------------------------------------------------------
 
+
 def test_customer_photo_is_saved_and_shown(app, anon, mcs, hub, tenants, live):
     p = "+919800100010"
     incoming(anon, p[1:], "wamid.photo", "image", {"id": "777", "mime_type": "image/png"})
     msg = mcs.get(f"/inbox/{p}")[0]
     assert (msg["body"], msg["kind"], msg["saving"]) == ("Photo", "image", True)
-    live.update({"/777": httpx.Response(200, json={"url": "https://lookaside.example/file"}),
-                 "lookaside": httpx.Response(200, content=PNG),
-                 "/messages": httpx.Response(200, json={"messages": [{"id": "wamid.o1"}]})})
+    live.update(
+        {
+            "/777": httpx.Response(200, json={"url": "https://lookaside.example/file"}),
+            "lookaside": httpx.Response(200, content=PNG),
+            "/messages": httpx.Response(200, json={"messages": [{"id": "wamid.o1"}]}),
+        }
+    )
     run_tasks(app, tenants["mcs-kochi"].id)
     msg = mcs.get(f"/inbox/{p}")[0]
     assert not msg["saving"] and msg["filename"] == "Photo.png"
@@ -144,7 +162,9 @@ def test_album_gets_one_answer_and_keeps_the_question(anon, mcs):
 
 def test_photo_with_words_is_read_as_a_message(anon, mcs):
     p = "+919800100012"
-    incoming(anon, p[1:], "wamid.cap", "image", {"id": "c1", "mime_type": "image/jpeg", "caption": "star flex 6 x 4 feet"})
+    incoming(
+        anon, p[1:], "wamid.cap", "image", {"id": "c1", "mime_type": "image/jpeg", "caption": "star flex 6 x 4 feet"}
+    )
     thread = mcs.get(f"/inbox/{p}")
     assert thread[0]["body"].startswith("star flex") and "How many" in thread[-1]["body"]
 
@@ -162,27 +182,49 @@ def test_voice_note_goes_to_staff_and_reaction_is_ignored(anon, mcs):
 def test_file_that_cannot_be_saved_is_reported(app, anon, mcs, tenants, live, monkeypatch, big):
     p = f"+91980010002{int(big)}"
     monkeypatch.setattr(whatsapp, "MAX_MEDIA", 10)
-    live.update({"/888": httpx.Response(200, json={"url": "https://lookaside.example/f"}) if big else failure(100),
-                 "lookaside": httpx.Response(200, content=b"x" * 50),
-                 "/messages": httpx.Response(200, json={"messages": [{"id": f"wamid.big{big}"}]})})
-    incoming(anon, p[1:], f"wamid.lost{big}", "document", {"id": "888", "mime_type": "application/x-cdr", "filename": "a.cdr"})
+    live.update(
+        {
+            "/888": httpx.Response(200, json={"url": "https://lookaside.example/f"}) if big else failure(100),
+            "lookaside": httpx.Response(200, content=b"x" * 50),
+            "/messages": httpx.Response(200, json={"messages": [{"id": f"wamid.big{big}"}]}),
+        }
+    )
+    incoming(
+        anon,
+        p[1:],
+        f"wamid.lost{big}",
+        "document",
+        {"id": "888", "mime_type": "application/x-cdr", "filename": "a.cdr"},
+    )
     run_tasks(app, tenants["mcs-kochi"].id)
     msg = mcs.get(f"/inbox/{p}")[0]
-    assert ("25 MB" in msg["error"]) is big and "send it again" in msg["error"] and not msg["document"] and not msg["saving"]
+    assert (
+        ("25 MB" in msg["error"]) is big
+        and "send it again" in msg["error"]
+        and not msg["document"]
+        and not msg["saving"]
+    )
     assert f"A file from {p} could not be saved" in titles(mcs)
 
 
 def test_unknown_file_types_are_kept_as_downloads(app, tenants):
     with app.app_context(), tenant_scope(tenants["mcs-kochi"].id):
-        for mime, name, ext in (("application/x-cdr", "logo.cdr", "bin"), ("text/html", "x.html", "bin"),
-                                ("image/jpeg", "", "jpg"), ("application/octet-stream", "a.pdf", "pdf")):
-            msg = WhatsAppMessage(customer_phone="+919800100014", direction="in", kind="document", body="", payload_json={})
+        for mime, name, ext in (
+            ("application/x-cdr", "logo.cdr", "bin"),
+            ("text/html", "x.html", "bin"),
+            ("image/jpeg", "", "jpg"),
+            ("application/octet-stream", "a.pdf", "pdf"),
+        ):
+            msg = WhatsAppMessage(
+                customer_phone="+919800100014", direction="in", kind="document", body="", payload_json={}
+            )
             whatsapp.attach(msg, b"data", mime, name)
             assert msg.payload_json["document"].endswith(f".{ext}")
         db.rollback()
 
 
 # --- failed messages -----------------------------------------------------------------------------------------------
+
 
 def outgoing(api, phone):
     return [m for m in api.get(f"/inbox/{phone}") if m["direction"] == "out"][-1]
@@ -243,15 +285,19 @@ def test_delivery_reports(app, anon, mcs, hub, tenants, live):
 
 # --- refunds -------------------------------------------------------------------------------------------------------
 
+
 def test_cancelling_a_paid_job_reminds_about_the_refund(mcs, new_job):
     paid, unpaid = new_job(), new_job(advance_paid=0)
     for j in (paid, unpaid):
         mcs.post(f"/jobs/{j['id']}/move", {"status": "cancelled"})
-    due = [n for n in mcs.get("/notifications") if n["kind"] == "refund_due" and n["job_id"] in (paid["id"], unpaid["id"])]
+    due = [
+        n for n in mcs.get("/notifications") if n["kind"] == "refund_due" and n["job_id"] in (paid["id"], unpaid["id"])
+    ]
     assert [n["job_id"] for n in due] == [paid["id"]] and "₹3,000.00" in due[0]["body"]
 
 
 # --- the bot asks for help -----------------------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("n, opening", [(1, "hi"), (2, "star flex")])
 def test_bot_calls_a_person_after_two_misses(mcs, n, opening):
@@ -277,13 +323,16 @@ def test_a_good_answer_clears_the_misses(mcs):
 
 # --- demo ----------------------------------------------------------------------------------------------------------
 
+
 def test_demo_links_follow_the_address_in_use(app, mcs, new_job, monkeypatch):
     j = new_job()
     link = mcs.post(f"/jobs/{j['id']}/payment-link", None, 201)["link"]
     assert link.startswith("http://localhost:5173/pay/")
     monkeypatch.setitem(app.config, "SC", dataclasses.replace(app.config["SC"], public_base_url="auto"))
     demo, client = "https://demo.trycloudflare.com", app.test_client()
-    client.post("/api/auth/login", base_url=demo, headers=H, json={"email": "owner@mcskochi.in", "password": "Demo@1234"})
+    client.post(
+        "/api/auth/login", base_url=demo, headers=H, json={"email": "owner@mcskochi.in", "password": "Demo@1234"}
+    )
     job = client.get(f"/api/jobs/{j['id']}", base_url=demo).get_json()["data"]
     assert job["payments"][0]["link"].startswith(f"{demo}/pay/")
     assert mcs.get("/enquiry-link")["url"].startswith("http://localhost/order/")

@@ -1,4 +1,5 @@
 """The shop's shareable order form (no login) and the staff side that turns enquiries into estimates."""
+
 from flask import Blueprint, request
 from sqlalchemy import select
 
@@ -31,9 +32,18 @@ def order_link(slug: str) -> str:
 def form(slug):
     tenant = _shop(slug)
     with tenant_scope(tenant.id):
-        return ok({"tenant": {"name": tenant.name, "color": tenant.primary_color, "phone": tenant.phone,
-                              "tagline": tenant.tagline},
-                   "accepting": svc.accepting(tenant), "items": svc.menu()})
+        return ok(
+            {
+                "tenant": {
+                    "name": tenant.name,
+                    "color": tenant.primary_color,
+                    "phone": tenant.phone,
+                    "tagline": tenant.tagline,
+                },
+                "accepting": svc.accepting(tenant),
+                "items": svc.menu(),
+            }
+        )
 
 
 @bp.post("/public/enquiry/<slug>")
@@ -44,8 +54,9 @@ def submit(slug):
         return ok({"received": True}, 201)
     with tenant_scope(tenant.id):
         if not svc.accepting(tenant):
-            raise AppError("This shop is not taking online orders right now. Please call or WhatsApp them.", 409,
-                           "NOT_ACCEPTING")
+            raise AppError(
+                "This shop is not taking online orders right now. Please call or WhatsApp them.", 409, "NOT_ACCEPTING"
+            )
         file = upload("attachment", svc.ATTACHMENTS, required=False)
         svc.submit(request.form.to_dict(), file, request.remote_addr or "")
         db.commit()
@@ -53,12 +64,26 @@ def submit(slug):
 
 
 def enquiry_json(e: Enquiry) -> dict:
-    return {"id": str(e.id), "name": e.customer_name, "phone": e.phone, "category": e.category,
-            "item_id": str(e.item_id) if e.item_id else None, "item_name": e.item_name, "width": e.width,
-            "height": e.height, "unit": e.unit, "size": e.size, "quantity": e.quantity, "due_at": iso(e.due_at),
-            "notes": e.notes, "attachment": file_url(e.attachment_url), "status": e.status,
-            "quote_id": str(e.quote_id) if e.quote_id else None, "summary": svc.summary(e),
-            "created_at": iso(e.created_at)}
+    return {
+        "id": str(e.id),
+        "name": e.customer_name,
+        "phone": e.phone,
+        "category": e.category,
+        "item_id": str(e.item_id) if e.item_id else None,
+        "item_name": e.item_name,
+        "width": e.width,
+        "height": e.height,
+        "unit": e.unit,
+        "size": e.size,
+        "quantity": e.quantity,
+        "due_at": iso(e.due_at),
+        "notes": e.notes,
+        "attachment": file_url(e.attachment_url),
+        "status": e.status,
+        "quote_id": str(e.quote_id) if e.quote_id else None,
+        "summary": svc.summary(e),
+        "created_at": iso(e.created_at),
+    }
 
 
 @bp.get("/enquiries")

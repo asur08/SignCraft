@@ -1,4 +1,5 @@
 """Orders and money: corrections, refunds, no double saving, edits with history, bills that never change."""
+
 import threading
 from decimal import Decimal
 
@@ -36,22 +37,37 @@ def test_retry_of_the_last_payment_is_not_refused(mcs, new_job):
 
 def test_same_new_job_form_twice_saves_one_job(mcs, new_job):
     first = new_job(request_key="job-form-1")
-    d = {"customer_name": "Test Client", "phone": "9895000001", "title": "Test plaque", "category": "trophies_mementos",
-         "total_amount": "8500", "advance_paid": "3000", "payment_mode": "upi_qr", "request_key": "job-form-1"}
+    d = {
+        "customer_name": "Test Client",
+        "phone": "9895000001",
+        "title": "Test plaque",
+        "category": "trophies_mementos",
+        "total_amount": "8500",
+        "advance_paid": "3000",
+        "payment_mode": "upi_qr",
+        "request_key": "job-form-1",
+    }
     again = mcs.post("/jobs", d)
     assert again["id"] == first["id"] and again["paid"] == "3000.00"
     assert mcs.post("/jobs", {**d, "title": "Another"}, 409)["code"] == "ALREADY_SAVED"
 
 
 def test_two_job_saves_at_the_same_moment(app, mcs):
-    d = {"customer_name": "Race", "phone": "9895110001", "title": "Race plaque", "category": "trophies_mementos",
-         "total_amount": "100", "request_key": "race-1"}
+    d = {
+        "customer_name": "Race",
+        "phone": "9895110001",
+        "title": "Race plaque",
+        "category": "trophies_mementos",
+        "total_amount": "100",
+        "request_key": "race-1",
+    }
     codes, barrier = [], threading.Barrier(4)
     apis = [login(app, "owner@mcskochi.in") for _ in range(4)]
 
     def go(api):
         barrier.wait()
         codes.append(api.client.post("/api/jobs", json=d, headers={"X-Requested-With": "signcraft"}).status_code)
+
     ts = [threading.Thread(target=go, args=(a,)) for a in apis]
     [t.start() for t in ts]
     [t.join() for t in ts]
@@ -67,7 +83,11 @@ def test_wrong_amount_is_corrected_and_kept_on_record(mcs, new_job):
     j = mcs.post(path, {"reason": "Typed one zero too many", "amount": 500, "mode": "cash"})
     assert (j["paid"], j["balance"]) == ("3500.00", "5000.00")
     row = next(p for p in mcs.get(f"/jobs/{j['id']}")["payments"] if p["id"] == wrong["id"])
-    assert row["status"] == "voided" and row["void_reason"] == "Typed one zero too many" and row["voided_by"] == "MCS Owner"
+    assert (
+        row["status"] == "voided"
+        and row["void_reason"] == "Typed one zero too many"
+        and row["voided_by"] == "MCS Owner"
+    )
     mcs.post(path, {"reason": "again"}, 409)
 
 
@@ -103,7 +123,11 @@ def test_link_payment_can_only_be_refunded(mcs, new_job):
 def test_money_roles_and_other_shops(app, hub, mcs, new_job):
     j = new_job()
     p = mcs.get(f"/jobs/{j['id']}")["payments"][0]
-    for api, status in ((login(app, "designer@mcskochi.in"), 403), (login(app, "operator@mcskochi.in"), 403), (hub, 404)):
+    for api, status in (
+        (login(app, "designer@mcskochi.in"), 403),
+        (login(app, "operator@mcskochi.in"), 403),
+        (hub, 404),
+    ):
         api.post(FIX.format(j["id"], p["id"]), {"reason": "x"}, status)
         api.post(f"/jobs/{j['id']}/refunds", {"amount": 1, "mode": "cash", "reason": "x"}, status)
     other = new_job()
@@ -113,12 +137,17 @@ def test_money_roles_and_other_shops(app, hub, mcs, new_job):
 def test_edit_keeps_history(mcs, new_job):
     j = new_job(quantity=10)
     path = f"/jobs/{j['id']}"
-    out = mcs.call("patch", path, 200, {"title": "New name", "quantity": 12, "total_amount": "8450", "reason": "Round off"})
+    out = mcs.call(
+        "patch", path, 200, {"title": "New name", "quantity": 12, "total_amount": "8450", "reason": "Round off"}
+    )
     assert (out["title"], out["quantity"], out["balance"]) == ("New name", 12, "5450.00")
     log = mcs.get(path)["changes"]
     assert len(log) == 1 and log[0]["by"] == "MCS Owner"
     assert {(c["what"], c["from"], c["to"]) for c in log[0]["changes"]} == {
-        ("Job title", "Test plaque", "New name"), ("Quantity", "10", "12"), ("Total", "₹8,500.00", "₹8,450.00")}
+        ("Job title", "Test plaque", "New name"),
+        ("Quantity", "10", "12"),
+        ("Total", "₹8,500.00", "₹8,450.00"),
+    }
     assert log[0]["changes"][-1]["why"] == "Round off"
     mcs.call("patch", path, 200, {"title": "New name"})
     assert len(mcs.get(path)["changes"]) == 1
@@ -154,7 +183,10 @@ def test_wrong_number_that_belongs_to_someone_else(mcs, new_job):
 def test_customer_number_can_be_corrected(mcs, new_job):
     j = new_job(customer_name="Ravi", phone="9895220021")
     mcs.call("patch", f"/customers/{j['customer']['id']}", 400, {"name": "Ravi", "phone": "12"})
-    assert mcs.call("patch", f"/customers/{j['customer']['id']}", 200, {"name": "Ravi", "phone": "9895220022"})["phone"] == "+919895220022"
+    assert (
+        mcs.call("patch", f"/customers/{j['customer']['id']}", 200, {"name": "Ravi", "phone": "9895220022"})["phone"]
+        == "+919895220022"
+    )
 
 
 def test_bill_never_changes_and_later_money_gets_a_receipt(mcs, new_job):
@@ -191,6 +223,7 @@ def test_bill_date_is_the_day_it_was_made(tenants, mcs, new_job):
     class C:
         name = company_name = address = gstin = ""
         phone_whatsapp = "+919895000000"
+
     text = documents._header(tenants["mcs-kochi"], "Bill", "1", C, at=datetime(2026, 3, 31, 19, 0, tzinfo=timezone.utc))
     assert "01 Apr 2026" in text  # already April in India
 

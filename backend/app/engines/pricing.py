@@ -1,12 +1,15 @@
 """Rate-card math. Pure functions, Decimal in and out."""
+
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from ..errors import AppError
 
 CENT = Decimal("0.01")
 FEET_PER_UNIT = {
-    "feet": Decimal(1), "inches": Decimal(1) / 12,
-    "cm": Decimal(1) / Decimal("30.48"), "mm": Decimal(1) / Decimal("304.8"),
+    "feet": Decimal(1),
+    "inches": Decimal(1) / 12,
+    "cm": Decimal(1) / Decimal("30.48"),
+    "mm": Decimal(1) / Decimal("304.8"),
 }
 MAX_VALUE = Decimal(1_000_000)
 MAX_DISCRETE_QTY = 100_000
@@ -90,7 +93,11 @@ def _sheet_laser(item, spec, qty):
     sheet_rate = Decimal(str(sheets_by_thickness[thickness]))
     minute_rate = Decimal(item.base_rate)
     amount = (sheets * sheet_rate + minutes * minute_rate) * qty
-    return amount, Decimal(0), f"{sheets} sheet(s) {thickness} @ ₹{money(sheet_rate)} + {minutes} min @ ₹{money(minute_rate)}, × {qty}"
+    return (
+        amount,
+        Decimal(0),
+        f"{sheets} sheet(s) {thickness} @ ₹{money(sheet_rate)} + {minutes} min @ ₹{money(minute_rate)}, × {qty}",
+    )
 
 
 CALCULATORS = {"per_sqft": _per_sqft, "tiered_unit": _tiered, "sheet_laser": _sheet_laser}
@@ -100,19 +107,41 @@ def price_line(item, spec: dict, charge_gst: bool = True) -> dict:
     """Price one line. custom_quote items return requires_site_visit with no amounts."""
     qty = quantity(spec.get("quantity", 1))
     percent = Decimal(item.gst_percent) if charge_gst else Decimal(0)  # no GSTIN or composition: no GST
-    base = {"item_id": str(item.id), "name": item.name, "category": item.category, "quantity": qty,
-            "gst_percent": percent, "hsn": getattr(item, "hsn_code", "") or ""}
+    base = {
+        "item_id": str(item.id),
+        "name": item.name,
+        "category": item.category,
+        "quantity": qty,
+        "gst_percent": percent,
+        "hsn": getattr(item, "hsn_code", "") or "",
+    }
     if item.pricing_type == "custom_quote":
         zero = Decimal("0.00")
-        return {**base, "requires_site_visit": True, "detail": "Site visit needed before pricing", "addons": [],
-                "setup_fee": zero, "taxable": zero, "gst": zero, "total": zero}
+        return {
+            **base,
+            "requires_site_visit": True,
+            "detail": "Site visit needed before pricing",
+            "addons": [],
+            "setup_fee": zero,
+            "taxable": zero,
+            "gst": zero,
+            "total": zero,
+        }
     amount, sqft, detail = CALCULATORS[item.pricing_type](item, spec, qty)
     addons = _addon_lines(item, spec.get("addons") or [], sqft, qty)
     setup = money(item.setup_fee or 0) if spec.get("include_setup", True) else Decimal("0.00")
     taxable = money(amount) + sum((a["amount"] for a in addons), Decimal(0)) + setup
     gst = money(taxable * percent / 100)
-    return {**base, "requires_site_visit": False, "detail": detail, "addons": addons, "setup_fee": setup,
-            "taxable": taxable, "gst": gst, "total": taxable + gst}
+    return {
+        **base,
+        "requires_site_visit": False,
+        "detail": detail,
+        "addons": addons,
+        "setup_fee": setup,
+        "taxable": taxable,
+        "gst": gst,
+        "total": taxable + gst,
+    }
 
 
 def price_quote(lines: list[dict], discount: Decimal = Decimal(0)) -> dict:
@@ -124,8 +153,13 @@ def price_quote(lines: list[dict], discount: Decimal = Decimal(0)) -> dict:
         lines = [{**new, "list": old["taxable"]} for old, new in zip(lines, apportion(lines, total - discount))]
     subtotal = sum((l["taxable"] for l in lines), Decimal("0.00"))
     gst = sum((l["gst"] for l in lines), Decimal("0.00"))
-    return {"lines": lines, "subtotal": subtotal, "gst_amount": gst, "total_amount": subtotal + gst,
-            "requires_site_visit": any(l["requires_site_visit"] for l in lines)}
+    return {
+        "lines": lines,
+        "subtotal": subtotal,
+        "gst_amount": gst,
+        "total_amount": subtotal + gst,
+        "requires_site_visit": any(l["requires_site_visit"] for l in lines),
+    }
 
 
 def apportion(lines: list[dict], total: Decimal) -> list[dict]:
@@ -137,22 +171,37 @@ def apportion(lines: list[dict], total: Decimal) -> list[dict]:
         raise AppError("This estimate has no priced items.")
     out, left = [], money(total)
     for i, l in enumerate(lines):
-        share = left if i == len(lines) - 1 else money((Decimal(str(l["taxable"])) + Decimal(str(l["gst"]))) * total / was)
+        share = (
+            left if i == len(lines) - 1 else money((Decimal(str(l["taxable"])) + Decimal(str(l["gst"]))) * total / was)
+        )
         left -= share
         gst = gst_from_inclusive(share, Decimal(str(l["gst_percent"])))
         out.append({**l, "taxable": share - gst, "gst": gst, "total": share})
     return out
 
 
-def manual_line(*, name: str, amount, percent, quantity_=1, category="print_stationery", item_id=None, hsn="",
-                detail="") -> dict:
+def manual_line(
+    *, name: str, amount, percent, quantity_=1, category="print_stationery", item_id=None, hsn="", detail=""
+) -> dict:
     """A line whose price staff typed: an extra, or a site-visit board priced after the visit. Amount is before GST."""
     taxable, percent = money(num(amount, "Price", strict=True)), Decimal(percent)
     gst = money(taxable * percent / 100)
     qty = quantity(quantity_)
-    return {"item_id": item_id, "name": name, "category": category, "quantity": qty, "gst_percent": percent,
-            "hsn": hsn, "requires_site_visit": False, "detail": detail or f"{qty} × {name}", "addons": [],
-            "setup_fee": Decimal("0.00"), "taxable": taxable, "gst": gst, "total": taxable + gst}
+    return {
+        "item_id": item_id,
+        "name": name,
+        "category": category,
+        "quantity": qty,
+        "gst_percent": percent,
+        "hsn": hsn,
+        "requires_site_visit": False,
+        "detail": detail or f"{qty} × {name}",
+        "addons": [],
+        "setup_fee": Decimal("0.00"),
+        "taxable": taxable,
+        "gst": gst,
+        "total": taxable + gst,
+    }
 
 
 def gst_from_inclusive(total: Decimal, percent: Decimal) -> Decimal:

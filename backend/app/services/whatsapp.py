@@ -1,4 +1,5 @@
 """Outbound WhatsApp. Sandbox records the message; live goes through the outbox to Meta's Graph API."""
+
 import re
 from datetime import timedelta
 from urllib.parse import quote
@@ -29,9 +30,19 @@ REASONS = {
     190: "the WhatsApp access token has expired. Enter a new one in Agency settings",
 }
 MEDIA_NAMES = {"image": "Photo", "sticker": "Sticker", "audio": "Voice note", "video": "Video", "document": "File"}
-MEDIA_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "audio/ogg": "ogg", "audio/mpeg": "mp3",
-             "audio/mp4": "m4a", "audio/aac": "aac", "audio/amr": "amr", "video/mp4": "mp4", "video/3gpp": "3gp",
-             "application/pdf": "pdf"}
+MEDIA_EXT = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "audio/ogg": "ogg",
+    "audio/mpeg": "mp3",
+    "audio/mp4": "m4a",
+    "audio/aac": "aac",
+    "audio/amr": "amr",
+    "video/mp4": "mp4",
+    "video/3gpp": "3gp",
+    "application/pdf": "pdf",
+}
 
 
 USER_ID = re.compile(r"[A-Z]{2}\.[A-Za-z0-9._-]{1,150}")
@@ -45,7 +56,13 @@ def is_phone(address: str) -> bool:
 def who(address: str, name: str = "", contact_phone: str = "") -> str:
     """A customer in words. Meta's ID means nothing to staff."""
     number = address if is_phone(address) else contact_phone or "number hidden"
-    return f"{name} ({number})" if name else number if is_phone(address) or contact_phone else "a customer with a hidden number"
+    return (
+        f"{name} ({number})"
+        if name
+        else number
+        if is_phone(address) or contact_phone
+        else "a customer with a hidden number"
+    )
 
 
 def manual_mode(tenant) -> bool:
@@ -57,16 +74,26 @@ def current_tenant() -> Tenant:
     return db.scalar(select(Tenant).where(Tenant.id == current_tenant_id()))
 
 
-def send(phone: str, body: str, *, buttons=None, document: str = "", filename: str = "", template: str = "",
-         params=None) -> WhatsAppMessage:
+def send(
+    phone: str, body: str, *, buttons=None, document: str = "", filename: str = "", template: str = "", params=None
+) -> WhatsAppMessage:
     """Queue one message. `template` is the approved template used when the reply window has closed."""
     kind = "buttons" if buttons else "document" if document else "text"
     manual = manual_mode(current_tenant())
     msg = WhatsAppMessage(
-        customer_phone=phone, direction="out", kind=kind, body=body,
+        customer_phone=phone,
+        direction="out",
+        kind=kind,
+        body=body,
         status="manual" if manual else "simulated" if cfg().is_sandbox else "queued",
-        payload_json={"buttons": buttons or [], "document": document, "filename": filename, "template": template,
-                      "params": params or []})
+        payload_json={
+            "buttons": buttons or [],
+            "document": document,
+            "filename": filename,
+            "template": template,
+            "params": params or [],
+        },
+    )
     db.add(msg)
     db.flush()
     if msg.status == "queued":
@@ -83,30 +110,54 @@ def hand_link(msg: WhatsAppMessage) -> str:
 
 
 def _within_window(phone: str) -> bool:
-    last = db.scalar(select(WhatsAppMessage.created_at).where(
-        WhatsAppMessage.customer_phone == phone, WhatsAppMessage.direction == "in"
-    ).order_by(WhatsAppMessage.created_at.desc()).limit(1))
+    last = db.scalar(
+        select(WhatsAppMessage.created_at)
+        .where(WhatsAppMessage.customer_phone == phone, WhatsAppMessage.direction == "in")
+        .order_by(WhatsAppMessage.created_at.desc())
+        .limit(1)
+    )
     return bool(last and utcnow() - last < REPLY_WINDOW)
 
 
 def _graph_payload(msg: WhatsAppMessage) -> dict:
     p = msg.payload_json
     address = msg.customer_phone
-    base = {"messaging_product": "whatsapp", **({"to": address.lstrip("+")} if is_phone(address) else {"recipient": address})}
+    base = {
+        "messaging_product": "whatsapp",
+        **({"to": address.lstrip("+")} if is_phone(address) else {"recipient": address}),
+    }
     if p.get("template") and not _within_window(msg.customer_phone):
-        return {**base, "type": "template", "template": {
-            "name": p["template"], "language": {"code": "en"},
-            "components": [{"type": "body", "parameters": [{"type": "text", "text": str(v)} for v in p["params"]]}]}}
+        return {
+            **base,
+            "type": "template",
+            "template": {
+                "name": p["template"],
+                "language": {"code": "en"},
+                "components": [{"type": "body", "parameters": [{"type": "text", "text": str(v)} for v in p["params"]]}],
+            },
+        }
     if p.get("buttons"):
-        interactive = {"type": "button", "body": {"text": msg.body[:1024]}, "action": {"buttons": [
-            {"type": "reply", "reply": {"id": b["id"], "title": b["title"][:20]}} for b in p["buttons"][:3]]}}
+        interactive = {
+            "type": "button",
+            "body": {"text": msg.body[:1024]},
+            "action": {
+                "buttons": [
+                    {"type": "reply", "reply": {"id": b["id"], "title": b["title"][:20]}} for b in p["buttons"][:3]
+                ]
+            },
+        }
         if p.get("document"):
-            interactive["header"] = {"type": "document", "document": {
-                "link": public_file_url(p["document"]), "filename": p["filename"]}}
+            interactive["header"] = {
+                "type": "document",
+                "document": {"link": public_file_url(p["document"]), "filename": p["filename"]},
+            }
         return {**base, "type": "interactive", "interactive": interactive}
     if p.get("document"):
-        return {**base, "type": "document", "document": {
-            "link": public_file_url(p["document"]), "filename": p["filename"], "caption": msg.body[:1024]}}
+        return {
+            **base,
+            "type": "document",
+            "document": {"link": public_file_url(p["document"]), "filename": p["filename"], "caption": msg.body[:1024]},
+        }
     return {**base, "type": "text", "text": {"body": msg.body[:4096]}}
 
 
@@ -119,7 +170,9 @@ def _deliver(payload: dict) -> None:
     r = httpx.post(
         f"{GRAPH}/{cfg().graph_version}/{tenant.whatsapp_phone_number_id}/messages",
         headers={"Authorization": f"Bearer {decrypt(tenant.whatsapp_access_token_encrypted)}"},
-        json=_graph_payload(msg), timeout=20)
+        json=_graph_payload(msg),
+        timeout=20,
+    )
     _check(r)
     msg.provider_message_id = r.json()["messages"][0]["id"]
     msg.status = "sent"
@@ -134,7 +187,9 @@ def _check(r: httpx.Response) -> None:
     except (ValueError, KeyError, TypeError):
         code = None
     error = f"code={code} status={r.status_code} {r.text[:300]}"
-    raise (RuntimeError if r.status_code == 429 or r.status_code >= 500 or code in (130429, 131056) else Permanent)(error)
+    raise (RuntimeError if r.status_code == 429 or r.status_code >= 500 or code in (130429, 131056) else Permanent)(
+        error
+    )
 
 
 def _reason(code) -> str:
@@ -147,8 +202,13 @@ def mark_failed(msg: WhatsAppMessage, code=None) -> None:
         return
     msg.status = "failed"
     msg.payload_json = {**msg.payload_json, "error": _reason(code)}
-    db.add(Notification(kind="message_failed", title=f"WhatsApp message to {who(msg.customer_phone)} was not delivered",
-                        body=f"Reason: {_reason(code)}.\n{msg.body[:200]}"))
+    db.add(
+        Notification(
+            kind="message_failed",
+            title=f"WhatsApp message to {who(msg.customer_phone)} was not delivered",
+            body=f"Reason: {_reason(code)}.\n{msg.body[:200]}",
+        )
+    )
 
 
 @gave_up("send_whatsapp")
@@ -170,14 +230,19 @@ def retry(msg: WhatsAppMessage) -> None:
 
 def record_status(status: dict) -> None:
     """Meta's delivery report. Reports can arrive late or twice, so a message only ever moves forward."""
-    msg = db.scalar(select(WhatsAppMessage).where(
-        WhatsAppMessage.provider_message_id == str(status.get("id")), WhatsAppMessage.direction == "out").with_for_update())
+    msg = db.scalar(
+        select(WhatsAppMessage)
+        .where(WhatsAppMessage.provider_message_id == str(status.get("id")), WhatsAppMessage.direction == "out")
+        .with_for_update()
+    )
     steps, new = ["sent", "delivered", "read"], status.get("status")
     if msg is None or msg.status not in steps:
         return
     if new == "failed":
         errors = status.get("errors")
-        mark_failed(msg, errors[0].get("code") if isinstance(errors, list) and errors and isinstance(errors[0], dict) else None)
+        mark_failed(
+            msg, errors[0].get("code") if isinstance(errors, list) and errors and isinstance(errors[0], dict) else None
+        )
     elif new in steps and steps.index(new) > steps.index(msg.status):
         msg.status = new
 
@@ -229,6 +294,14 @@ def _media_lost(payload: dict, error: str) -> None:
     if msg is None:
         return
     why = "it is over 25 MB" if "25 MB" in error else "WhatsApp did not give it to us"
-    msg.payload_json = {**msg.payload_json, "error": f"this file could not be saved because {why}. Ask them to send it again"}
-    db.add(Notification(kind="media_failed", title=f"A file from {who(msg.customer_phone)} could not be saved",
-                        body=f"Reason: {why}. Ask the customer to send it again."))
+    msg.payload_json = {
+        **msg.payload_json,
+        "error": f"this file could not be saved because {why}. Ask them to send it again",
+    }
+    db.add(
+        Notification(
+            kind="media_failed",
+            title=f"A file from {who(msg.customer_phone)} could not be saved",
+            body=f"Reason: {why}. Ask the customer to send it again.",
+        )
+    )

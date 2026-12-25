@@ -17,8 +17,13 @@ def app(tmp_path_factory):
     from app.db import db
 
     assert URL.endswith("_test"), "Refusing to wipe a non-test database"
-    application = create_app(database_url=URL, storage_dir=tmp_path_factory.mktemp("storage"), run_worker=False,
-                             rate_limits=False, integration_mode="sandbox")
+    application = create_app(
+        database_url=URL,
+        storage_dir=tmp_path_factory.mktemp("storage"),
+        run_worker=False,
+        rate_limits=False,
+        integration_mode="sandbox",
+    )
     engine = db.get_bind()
     with engine.begin() as c:
         c.execute(text("DROP SCHEMA public CASCADE"))
@@ -76,6 +81,7 @@ def anon(app):
 @pytest.fixture
 def ctx(app):
     from app.db import db
+
     with app.app_context():
         yield
         db.rollback()
@@ -86,13 +92,26 @@ def ctx(app):
 def tenants(ctx):
     from app.db import db
     from app.models import Tenant
+
     return {t.slug: t for t in db.scalars(select(Tenant))}
 
 
 @pytest.fixture
 def new_job(mcs):
     def make(**kw):
-        return mcs.post("/jobs", {"customer_name": "Test Client", "phone": "9895000001", "title": "Test plaque",
-                                  "category": "trophies_mementos", "total_amount": "8500", "advance_paid": "3000",
-                                  "payment_mode": "upi_qr", **kw}, 201)
+        return mcs.post(
+            "/jobs",
+            {
+                "customer_name": "Test Client",
+                "phone": "9895000001",
+                "title": "Test plaque",
+                "category": "trophies_mementos",
+                "total_amount": "8500",
+                "advance_paid": "3000",
+                "payment_mode": "upi_qr",
+                **kw,
+            },
+            201,
+        )
+
     return make

@@ -9,6 +9,7 @@ from tests.conftest import H
 
 def pdf():
     import pymupdf
+
     d = pymupdf.open()
     d.new_page(width=300, height=200).insert_text((40, 90), "Plaque")
     return d.tobytes()
@@ -38,8 +39,12 @@ def test_approval_writes_audit_and_moves_job(mcs, anon, new_job, tenants):
     assert anon.client.get(f"/api/public/proof/{t}/page/0").mimetype == "image/png"
     anon.get(f"/public/proof/{t}/page/9", 404)
     anon.post(f"/public/proof/{t}/approve", {}, 400)
-    r = anon.client.post(f"/api/public/proof/{t}/approve", json={"acknowledged": True},
-                         headers={**H, "User-Agent": "Client Phone"}, environ_base={"REMOTE_ADDR": "203.0.113.9"})
+    r = anon.client.post(
+        f"/api/public/proof/{t}/approve",
+        json={"acknowledged": True},
+        headers={**H, "User-Agent": "Client Phone"},
+        environ_base={"REMOTE_ADDR": "203.0.113.9"},
+    )
     assert r.status_code == 200
     assert mcs.get(f"/jobs/{job['id']}")["status"] == "approved_production"
     with tenant_scope(tenants["mcs-kochi"].id):
@@ -57,8 +62,11 @@ def test_changes_block_machine_until_new_version_approved(mcs, anon, new_job):
     path = f"/jobs/{job['id']}/move"
     assert mcs.post(path, {"status": "approved_production"}, 409)["code"] == "PROOF_NOT_APPROVED"
     anon.form(f"/public/proof/{token(v1)}/changes", {"note": ""}, 400)
-    anon.form(f"/public/proof/{token(v1)}/changes",
-              {"note": "Fix spelling", "attachment": (io.BytesIO(b"OggS123"), "voice.ogg")}, 200)
+    anon.form(
+        f"/public/proof/{token(v1)}/changes",
+        {"note": "Fix spelling", "attachment": (io.BytesIO(b"OggS123"), "voice.ogg")},
+        200,
+    )
     j = mcs.get(f"/jobs/{job['id']}")
     assert j["status"] == "designing" and j["artwork"]["feedback"] == "Fix spelling"
     mcs.post(path, {"status": "approved_production"}, 409)
@@ -84,6 +92,7 @@ def test_bad_tokens_and_files(mcs, anon, new_job):
 
 def test_operator_cannot_upload(app, new_job):
     from tests.conftest import login
+
     op = login(app, "operator@mcskochi.in")
     op.form(f"/jobs/{new_job()['id']}/artwork", {"file": (io.BytesIO(pdf()), "a.pdf")}, 403)
     op.get("/settings", 403)

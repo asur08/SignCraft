@@ -1,4 +1,5 @@
 """Rows from Excel, CSV or a messy pasted list."""
+
 import csv
 import io
 import re
@@ -15,7 +16,10 @@ ALIASES = {
     "date": {"date", "day"},
     "serial": {"serial", "sl", "sl no", "s no", "no", "sr no", "serial no"},
 }
-RANK = re.compile(r"\b(1st|2nd|3rd|\d+th|first|second|third|winner|runner[- ]?up|champion)\b(?:\s+(?:prize|place|rank|position))?", re.I)
+RANK = re.compile(
+    r"\b(1st|2nd|3rd|\d+th|first|second|third|winner|runner[- ]?up|champion)\b(?:\s+(?:prize|place|rank|position))?",
+    re.I,
+)
 MAX_BYTES_ROWS = 5000
 
 
@@ -84,12 +88,16 @@ def parse_pasted(text: str) -> list[dict]:
             hit = RANK.search(p)
             if hit and "rank" not in row:
                 row = {**row, "rank": hit.group(0)}
-                p = (p[:hit.start()] + p[hit.end():]).strip(" ()")
+                p = (p[: hit.start()] + p[hit.end() :]).strip(" ()")
             if p:
                 extras.append(p)
         hit = RANK.search(row["name"])
         if hit and "rank" not in row:
-            row = {**row, "rank": hit.group(0), "name": (row["name"][:hit.start()] + row["name"][hit.end():]).strip(" ()-")}
+            row = {
+                **row,
+                "rank": hit.group(0),
+                "name": (row["name"][: hit.start()] + row["name"][hit.end() :]).strip(" ()-"),
+            }
         for key, val in zip(("category", "custom_1", "custom_2"), extras):
             row = {**row, key: val}
         rows.append({**row, "serial": serial or str(len(rows) + 1)})

@@ -1,11 +1,23 @@
 """All tables. Everything except Tenant is tenant-scoped."""
+
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer,
-    Numeric, String, Text, UniqueConstraint, func, text,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -34,12 +46,14 @@ class Timestamps:
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now())
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )
 
 
 class TenantScoped(Timestamps):
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="RESTRICT"), index=True, nullable=False)
+        UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
 
 
 def parent(col: str, table: str) -> ForeignKeyConstraint:
@@ -92,7 +106,9 @@ class Tenant(Timestamps, Base):
     next_quote_number: Mapped[int] = mapped_column(Integer, default=1001)
     next_job_number: Mapped[int] = mapped_column(Integer, default=1001)
     next_invoice_number: Mapped[int] = mapped_column(Integer, default=1001)
-    invoice_fy: Mapped[str] = mapped_column(String(7), default="", server_default="")  # invoice numbers restart each April
+    invoice_fy: Mapped[str] = mapped_column(
+        String(7), default="", server_default=""
+    )  # invoice numbers restart each April
     __table_args__ = (
         one_of("subscription_plan", ("trial", "starter", "pro")),
         one_of("subscription_status", ("active", "pending", "past_due", "cancelled")),
@@ -130,8 +146,12 @@ class RateCardItem(TenantScoped, Base):
     # Pieces in one priced unit, such as a box of 100 cards. Customers ask in pieces; the rate is per pack.
     pack_size: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     aliases: Mapped[str] = mapped_column(String(300), default="", server_default="")  # other names customers use
-    __table_args__ = (own_key(), one_of("category", CATEGORIES), one_of("pricing_type", PRICING_TYPES),
-                      CheckConstraint("pack_size > 0", name="ck_pack_size"))
+    __table_args__ = (
+        own_key(),
+        one_of("category", CATEGORIES),
+        one_of("pricing_type", PRICING_TYPES),
+        CheckConstraint("pack_size > 0", name="ck_pack_size"),
+    )
 
 
 class Customer(TenantScoped, Base):
@@ -160,7 +180,9 @@ class Quote(TenantScoped, Base):
     status: Mapped[str] = mapped_column(String(20), default="draft")
     source: Mapped[str] = mapped_column(String(20), default="counter")
     __table_args__ = (
-        own_key(), UniqueConstraint("tenant_id", "quote_number"), parent("customer_id", "customers"),
+        own_key(),
+        UniqueConstraint("tenant_id", "quote_number"),
+        parent("customer_id", "customers"),
         one_of("status", ("draft", "sent", "converted", "expired")),
         one_of("source", QUOTE_SOURCES),
     )
@@ -191,18 +213,28 @@ class Job(TenantScoped, Base):
     # Set once, on the day the bill is made. The bill is never made again.
     invoiced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invoice_json: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
-    cancelled_bills_json: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")  # with their credit notes
+    cancelled_bills_json: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )  # with their credit notes
     files_json: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")  # kept files that are not proofs
-    request_key: Mapped[str | None] = mapped_column(String(64))  # one per "New job" form, so a retry cannot save it twice
+    request_key: Mapped[str | None] = mapped_column(
+        String(64)
+    )  # one per "New job" form, so a retry cannot save it twice
     assigned_to_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     ready_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # the pickup message goes once
     __table_args__ = (
-        own_key(), UniqueConstraint("tenant_id", "job_number"), UniqueConstraint("tenant_id", "invoice_number"),
+        own_key(),
+        UniqueConstraint("tenant_id", "job_number"),
+        UniqueConstraint("tenant_id", "invoice_number"),
         UniqueConstraint("tenant_id", "request_key"),
-        parent("customer_id", "customers"), parent("quote_id", "quotes"), parent("assigned_to_user_id", "users"),
-        one_of("status", JOB_STATUSES), one_of("category", CATEGORIES),
+        parent("customer_id", "customers"),
+        parent("quote_id", "quotes"),
+        parent("assigned_to_user_id", "users"),
+        one_of("status", JOB_STATUSES),
+        one_of("category", CATEGORIES),
         one_of("payment_status", ("unpaid", "partial", "paid")),
-        Index("ix_jobs_customer", "tenant_id", "customer_id"), Index("ix_jobs_board", "tenant_id", "status", "due_at"),
+        Index("ix_jobs_customer", "tenant_id", "customer_id"),
+        Index("ix_jobs_board", "tenant_id", "status", "due_at"),
         CheckConstraint("balance_due = GREATEST(total_amount - amount_paid, 0)", name="ck_balance"),
         CheckConstraint("total_amount >= 0 AND amount_paid >= 0 AND balance_due >= 0", name="ck_amounts"),
     )
@@ -231,13 +263,16 @@ class ArtworkVersion(TenantScoped, Base):
     client_feedback: Mapped[str] = mapped_column(Text, default="")
     feedback_attachment_url: Mapped[str] = mapped_column(String(500), default="")
     __table_args__ = (
-        own_key(), UniqueConstraint("job_id", "version_number"), parent("job_id", "jobs"),
+        own_key(),
+        UniqueConstraint("job_id", "version_number"),
+        parent("job_id", "jobs"),
         one_of("approval_status", ("pending", "approved", "changes_requested")),
     )
 
 
 class ProofAuditEvent(TenantScoped, Base):
     """Append-only; a Postgres trigger rejects UPDATE and DELETE."""
+
     __tablename__ = "proof_audit_events"
     artwork_version_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
     action: Mapped[str] = mapped_column(String(30))
@@ -269,7 +304,8 @@ class Payment(TenantScoped, Base):
     receipt_pdf_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
     provider_url: Mapped[str] = mapped_column(String(500), default="", server_default="")  # Razorpay's own page
     __table_args__ = (
-        parent("job_id", "jobs"), UniqueConstraint("tenant_id", "request_key"),
+        parent("job_id", "jobs"),
+        UniqueConstraint("tenant_id", "request_key"),
         CheckConstraint("amount > 0", name="ck_amount_positive"),
         CheckConstraint("status <> 'captured' OR paid_at IS NOT NULL", name="ck_captured_paid_at"),
         one_of("payment_type", ("advance", "balance", "full", "refund")),
@@ -302,19 +338,25 @@ class WhatsAppMessage(TenantScoped, Base):
     payload_json: Mapped[dict] = mapped_column(JSONB, default=dict)
     provider_message_id: Mapped[str | None] = mapped_column(String(160))
     status: Mapped[str] = mapped_column(String(20), default="sent")
-    __table_args__ = (UniqueConstraint("tenant_id", "provider_message_id"),
-                      Index("ix_messages_thread", "tenant_id", "customer_phone", "created_at"))
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "provider_message_id"),
+        Index("ix_messages_thread", "tenant_id", "customer_phone", "created_at"),
+    )
 
 
 class ChangeLog(TenantScoped, Base):
     """Who edited a job or a customer, and what it said before."""
+
     __tablename__ = "change_log"
     job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     customer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     by_name: Mapped[str] = mapped_column(String(120))
     changes_json: Mapped[list] = mapped_column(JSONB)
-    __table_args__ = (parent("job_id", "jobs"), parent("customer_id", "customers"),
-                      Index("ix_change_log_job", "tenant_id", "job_id", "created_at"))
+    __table_args__ = (
+        parent("job_id", "jobs"),
+        parent("customer_id", "customers"),
+        Index("ix_change_log_job", "tenant_id", "job_id", "created_at"),
+    )
 
 
 class Notification(TenantScoped, Base):
@@ -335,13 +377,21 @@ class BackgroundTask(TenantScoped, Base):
     status: Mapped[str] = mapped_column(String(20), default="queued")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str] = mapped_column(Text, default="")
-    __table_args__ = (Index("ix_tasks_due", "run_at", postgresql_where=text("status = 'queued'")),
-                      Index("ix_tasks_review", "tenant_id", text("(payload_json ->> 'job_id')"), unique=True,
-                            postgresql_where=text("kind = 'review_request'")))
+    __table_args__ = (
+        Index("ix_tasks_due", "run_at", postgresql_where=text("status = 'queued'")),
+        Index(
+            "ix_tasks_review",
+            "tenant_id",
+            text("(payload_json ->> 'job_id')"),
+            unique=True,
+            postgresql_where=text("kind = 'review_request'"),
+        ),
+    )
 
 
 class Enquiry(TenantScoped, Base):
     """A customer's request from the shop's public order form. No price until staff turn it into a quote."""
+
     __tablename__ = "enquiries"
     customer_name: Mapped[str] = mapped_column(String(120))
     phone: Mapped[str] = mapped_column(String(20))
@@ -360,10 +410,13 @@ class Enquiry(TenantScoped, Base):
     quote_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     client_ip: Mapped[str] = mapped_column(String(64), default="")
     __table_args__ = (
-        own_key(), parent("item_id", "rate_card_items"), parent("quote_id", "quotes"),
+        own_key(),
+        parent("item_id", "rate_card_items"),
+        parent("quote_id", "quotes"),
         one_of("status", ENQUIRY_STATUSES),
-        CheckConstraint("category IS NULL OR category IN (" + ", ".join(repr(c) for c in CATEGORIES) + ")",
-                        name="ck_category"),
+        CheckConstraint(
+            "category IS NULL OR category IN (" + ", ".join(repr(c) for c in CATEGORIES) + ")", name="ck_category"
+        ),
         Index("ix_enquiries_inbox", "tenant_id", "status", "created_at"),
         Index("ix_enquiries_phone", "tenant_id", "phone", "created_at"),
     )

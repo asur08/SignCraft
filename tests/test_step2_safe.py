@@ -1,4 +1,5 @@
 """Safe to run: heavy files, health, alerts, trial and unpaid shops, no-keys WhatsApp, slow payment links."""
+
 import dataclasses
 import time
 from datetime import timedelta
@@ -19,8 +20,11 @@ SVG = b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1
 
 
 def test_use_bomb_and_loop_are_refused():
-    bomb = b'<defs><g id="a0"><path d="M0 0h1"/></g>' + b"".join(
-        b'<g id="a%d">%s</g>' % (i, b'<use href="#a%d"/>' % (i - 1) * 10) for i in range(1, 12)) + b'</defs><use href="#a11"/>'
+    bomb = (
+        b'<defs><g id="a0"><path d="M0 0h1"/></g>'
+        + b"".join(b'<g id="a%d">%s</g>' % (i, b'<use href="#a%d"/>' % (i - 1) * 10) for i in range(1, 12))
+        + b'</defs><use href="#a11"/>'
+    )
     with pytest.raises(AppError, match="repeated"):
         svgtools.parse_svg(SVG % bomb)
     with pytest.raises(AppError, match="without end"):
@@ -35,7 +39,7 @@ def test_heavy_work_is_stopped(monkeypatch):
         limits.heavy(time.sleep, 30)
     assert e.value.code == "TOO_HEAVY" and time.monotonic() - started < 20
     with pytest.raises(AppError) as e:
-        limits.heavy(bytearray, 3 * 1024 ** 3)  # more than the child may use
+        limits.heavy(bytearray, 3 * 1024**3)  # more than the child may use
     assert e.value.code == "TOO_HEAVY"
     with pytest.raises(AppError, match="not an SVG"):  # an ordinary refusal comes back unchanged
         limits.heavy(svgtools.parse_svg, b"<html/>")
@@ -105,13 +109,23 @@ def go_live(app, monkeypatch):
         monkeypatch.setitem(app.config, "SC", dataclasses.replace(app.config["SC"], integration_mode="live"))
         for name in ("post", "get", "stream"):
             monkeypatch.setattr(httpx, name, offline)
+
     return switch
 
 
 def test_trial_end_and_unpaid_stop_new_jobs_only(mcs, shop):
     job = mcs.post("/jobs", {**JOB, "phone": "9833400001"}, 201)
-    for chat, state in (("+919833400003", {"subscription_plan": "trial", "trial_ends_at": utcnow() - timedelta(days=1)}),
-                  ("+919833400006", {"subscription_plan": "pro", "subscription_status": "past_due", "past_due_since": utcnow() - timedelta(days=8)})):
+    for chat, state in (
+        ("+919833400003", {"subscription_plan": "trial", "trial_ends_at": utcnow() - timedelta(days=1)}),
+        (
+            "+919833400006",
+            {
+                "subscription_plan": "pro",
+                "subscription_status": "past_due",
+                "past_due_since": utcnow() - timedelta(days=8),
+            },
+        ),
+    ):
         shop(**state)
         assert mcs.get("/auth/me")["tenant"]["locked"]
         mcs.post("/jobs", {**JOB, "phone": "9833400002"}, 402)

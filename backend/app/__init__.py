@@ -1,4 +1,5 @@
 """SignCraft application factory."""
+
 import logging
 import os
 
@@ -25,9 +26,16 @@ def create_app(**overrides) -> Flask:
     cfg = load_config(**overrides)
     app = Flask(__name__)
     app.config.update(
-        SC=cfg, SECRET_KEY=cfg.secret_key, MAX_CONTENT_LENGTH=MAX_UPLOAD, MAX_FORM_MEMORY_SIZE=2 * 1024 * 1024,
-        SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=cfg.is_prod,
-        PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 7, RATELIMIT_ENABLED=cfg.rate_limits)
+        SC=cfg,
+        SECRET_KEY=cfg.secret_key,
+        MAX_CONTENT_LENGTH=MAX_UPLOAD,
+        MAX_FORM_MEMORY_SIZE=2 * 1024 * 1024,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=cfg.is_prod,
+        PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 7,
+        RATELIMIT_ENABLED=cfg.rate_limits,
+    )
     app.json.ensure_ascii = False
     if hops := int(os.environ.get("TRUSTED_PROXY_HOPS", "0")):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops)
@@ -35,12 +43,14 @@ def create_app(**overrides) -> Flask:
 
     from .api import register
     from .web import register_web
+
     register(app)
     register_web(app)
     _hooks(app)
     _errors(app)
     if cfg.run_worker:
         from .services.tasks import start_worker
+
         start_worker(app)
     return app
 
@@ -52,16 +62,29 @@ def _hooks(app: Flask) -> None:
     def authenticate():
         g.tenant_token = None
         path = request.path
-        if request.method in WRITE and not path.startswith(CSRF_EXEMPT) and request.headers.get("X-Requested-With") != "signcraft":
+        if (
+            request.method in WRITE
+            and not path.startswith(CSRF_EXEMPT)
+            and request.headers.get("X-Requested-With") != "signcraft"
+        ):
             raise AppError("Request blocked", 403, "CSRF")
         if not path.startswith("/api/") or path.startswith(OPEN_PREFIXES):
             return
         with system_scope():
-            row = db.execute(select(User, Tenant).join(Tenant, Tenant.id == User.tenant_id).where(
-                User.id == session.get("uid"))).first() if session.get("uid") else None
+            row = (
+                db.execute(
+                    select(User, Tenant).join(Tenant, Tenant.id == User.tenant_id).where(User.id == session.get("uid"))
+                ).first()
+                if session.get("uid")
+                else None
+            )
         # A removed user, or a session from before a password change, is logged out at once.
-        if (row is None or not row[1].is_active or not row[0].is_active
-                or session.get("sv", 1) != row[0].session_version):
+        if (
+            row is None
+            or not row[1].is_active
+            or not row[0].is_active
+            or session.get("sv", 1) != row[0].session_version
+        ):
             session.clear()
             raise AppError("Log in to continue.", 401, "UNAUTHENTICATED")
         g.user, g.tenant = row
@@ -102,11 +125,18 @@ def _errors(app: Flask) -> None:
 
     @app.errorhandler(HTTPException)
     def http_error(e):
-        message = {413: "File is too large. The limit is 25 MB.", 429: "Too many attempts. Wait a minute and try again."}
+        message = {
+            413: "File is too large. The limit is 25 MB.",
+            429: "Too many attempts. Wait a minute and try again.",
+        }
         return fail(message.get(e.code, e.name), e.code, e.name.upper().replace(" ", "_"))
 
     @app.errorhandler(Exception)
     def crash(e):
         log.exception("Unhandled error")
-        alert(app.config["SC"].alert_url, "crash", f"the app hit an error ({type(e).__name__}) on {request.url_rule}. Check the logs.")
+        alert(
+            app.config["SC"].alert_url,
+            "crash",
+            f"the app hit an error ({type(e).__name__}) on {request.url_rule}. Check the logs.",
+        )
         return fail("Something broke on our side. Try again.", 500, "SERVER_ERROR")

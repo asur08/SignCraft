@@ -1,4 +1,5 @@
 """Inbound webhooks. Signature first, then idempotent processing."""
+
 import hmac
 import json
 import logging
@@ -91,15 +92,35 @@ def _join(hidden: WhatsAppSession, e164: str) -> None:
     db.flush()
 
 
-def ingest(phone: str, text: str, name: str, message_id: str, button_id: str = "", kind: str = "text",
-           media: dict | None = None, user_id: str = "") -> bool:
+def ingest(
+    phone: str,
+    text: str,
+    name: str,
+    message_id: str,
+    button_id: str = "",
+    kind: str = "text",
+    media: dict | None = None,
+    user_id: str = "",
+) -> bool:
     """Log and handle one message inside tenant scope. False when it was seen before."""
     e164 = _address(phone, user_id)
     if not e164:
         return False
-    new_id = db.scalar(insert(WhatsAppMessage).values(
-        tenant_id=current_tenant_id(), customer_phone=e164, direction="in", kind="button" if button_id else kind,
-        body=text or wa.media_name(kind), payload_json={"media": media} if media else {}, provider_message_id=message_id, status="received").on_conflict_do_nothing().returning(WhatsAppMessage.id))
+    new_id = db.scalar(
+        insert(WhatsAppMessage)
+        .values(
+            tenant_id=current_tenant_id(),
+            customer_phone=e164,
+            direction="in",
+            kind="button" if button_id else kind,
+            body=text or wa.media_name(kind),
+            payload_json={"media": media} if media else {},
+            provider_message_id=message_id,
+            status="received",
+        )
+        .on_conflict_do_nothing()
+        .returning(WhatsAppMessage.id)
+    )
     if new_id is None:
         db.rollback()
         return False
@@ -123,12 +144,27 @@ def _read(msg: dict) -> tuple[str, str, dict | None]:
         return str(msg["button"].get("text", "")), str(msg["button"].get("payload", "")), None
     if kind == "contacts":
         people = [c for c in msg.get("contacts") or [] if isinstance(c, dict)]
-        return "Contact: " + ", ".join(f"{(c.get('name') or {}).get('formatted_name', '')} {p.get('phone') or p.get('wa_id') or ''}".strip()
-                                       for c in people for p in c.get("phones") or [])[:4000], "", None
+        return (
+            "Contact: "
+            + ", ".join(
+                f"{(c.get('name') or {}).get('formatted_name', '')} {p.get('phone') or p.get('wa_id') or ''}".strip()
+                for c in people
+                for p in c.get("phones") or []
+            )[:4000],
+            "",
+            None,
+        )
     media = msg.get(kind) if isinstance(msg.get(kind), dict) else {}
     if kind in wa.MEDIA_NAMES and media.get("id"):
-        return str(media.get("caption") or "")[:4000], "", {
-            "id": str(media["id"]), "mime": str(media.get("mime_type", ""))[:100], "filename": str(media.get("filename", ""))[:160]}
+        return (
+            str(media.get("caption") or "")[:4000],
+            "",
+            {
+                "id": str(media["id"]),
+                "mime": str(media.get("mime_type", ""))[:100],
+                "filename": str(media.get("filename", ""))[:160],
+            },
+        )
     return str(media.get("caption") or f"[{kind}]")[:4000], "", None
 
 
@@ -159,8 +195,14 @@ def whatsapp(slug):
 
 def _name(msg: dict, contacts: list) -> str:
     ids = {msg.get("from"), msg.get("from_user_id")} - {None, ""}
-    return next((str((c.get("profile") or {}).get("name") or "") for c in contacts
-                 if isinstance(c, dict) and ids & {c.get("wa_id"), c.get("user_id")}), "")
+    return next(
+        (
+            str((c.get("profile") or {}).get("name") or "")
+            for c in contacts
+            if isinstance(c, dict) and ids & {c.get("wa_id"), c.get("user_id")}
+        ),
+        "",
+    )
 
 
 def _one(msg: dict, contacts: list) -> None:
@@ -185,25 +227,41 @@ def _unread(payload: dict, error: str) -> None:
     msg = payload["message"] if isinstance(payload["message"], dict) else {}
     number = normalize_phone(str(msg.get("from") or ""))
     body = msg["text"].get("body", "") if isinstance(msg.get("text"), dict) else ""
-    db.add(Notification(kind="handover", title="A WhatsApp message could not be read",
-                        body=f"{payload['name'] or 'A customer'} ({number or 'number hidden'}): {str(body)[:300]}\n"
-                             "It is not in the inbox. Check WhatsApp and reply from there."))
+    db.add(
+        Notification(
+            kind="handover",
+            title="A WhatsApp message could not be read",
+            body=f"{payload['name'] or 'A customer'} ({number or 'number hidden'}): {str(body)[:300]}\n"
+            "It is not in the inbox. Check WhatsApp and reply from there.",
+        )
+    )
 
 
 def _handle(msg: dict, name: str) -> None:
     if msg.get("type") == "reaction":  # a thumbs-up needs no answer
         return
     text, button, media = _read(msg)
-    ingest(str(msg.get("from") or ""), text, name, msg["id"], button, msg["type"] if media else "text", media,
-           str(msg.get("from_user_id") or ""))
+    ingest(
+        str(msg.get("from") or ""),
+        text,
+        name,
+        msg["id"],
+        button,
+        msg["type"] if media else "text",
+        media,
+        str(msg.get("from_user_id") or ""),
+    )
 
 
 @bp.post("/webhooks/razorpay/<slug>")
 @limiter.limit("600/minute")
 def razorpay(slug):
     t = _tenant(slug)
-    if not valid_hmac(decrypt(t.razorpay_webhook_secret_encrypted), request.get_data(),
-                      request.headers.get("X-Razorpay-Signature", "")):
+    if not valid_hmac(
+        decrypt(t.razorpay_webhook_secret_encrypted),
+        request.get_data(),
+        request.headers.get("X-Razorpay-Signature", ""),
+    ):
         raise AppError("Bad signature", 401, "BAD_SIGNATURE")
     data = _payload()
     if data.get("event") == "payment_link.paid":
@@ -220,15 +278,21 @@ def razorpay(slug):
     return ok()
 
 
-SUBSCRIPTION_STATUS = {"subscription.activated": "active", "subscription.charged": "active",
-                       "subscription.halted": "past_due", "subscription.pending": "past_due",
-                       "subscription.cancelled": "cancelled"}
+SUBSCRIPTION_STATUS = {
+    "subscription.activated": "active",
+    "subscription.charged": "active",
+    "subscription.halted": "past_due",
+    "subscription.pending": "past_due",
+    "subscription.cancelled": "cancelled",
+}
 
 
 @bp.post("/webhooks/razorpay-platform")
 @limiter.limit("600/minute")
 def platform():
-    if not valid_hmac(cfg().platform_webhook_secret, request.get_data(), request.headers.get("X-Razorpay-Signature", "")):
+    if not valid_hmac(
+        cfg().platform_webhook_secret, request.get_data(), request.headers.get("X-Razorpay-Signature", "")
+    ):
         raise AppError("Bad signature", 401, "BAD_SIGNATURE")
     data = _payload()
     status = SUBSCRIPTION_STATUS.get(data.get("event"))

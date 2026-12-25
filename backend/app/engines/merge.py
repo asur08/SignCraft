@@ -1,4 +1,5 @@
 """Bulk variable-data merge: template + rows to print-ready PDF, layered SVG, zip and proofs."""
+
 import copy
 import io
 import re
@@ -59,8 +60,10 @@ def load_template(data: bytes, filename: str):
     return root
 
 
-SPLIT = ("The {{tags}} in this drawing are broken into pieces or are flowed text, so names would be lost. "
-         "Select each name box, convert it to ordinary one-line text, type the tag again and export.")
+SPLIT = (
+    "The {{tags}} in this drawing are broken into pieces or are flowed text, so names would be lost. "
+    "Select each name box, convert it to ordinary one-line text, type the tag again and export."
+)
 
 
 def _check_text(root) -> None:
@@ -70,7 +73,7 @@ def _check_text(root) -> None:
             continue
         if "{{" in (el.text or "") or "}}" in (el.text or ""):
             chain = [S.local(e) for e in (el, *el.iterancestors())]
-            if "text" not in chain or any(n not in ("text", "tspan") for n in chain[:chain.index("text")]):
+            if "text" not in chain or any(n not in ("text", "tspan") for n in chain[: chain.index("text")]):
                 raise AppError(SPLIT)
     for t in root.iter(S.q("text")):
         rest = TAG.sub("", "".join(t.itertext()))
@@ -85,8 +88,13 @@ def _pdf_to_svg(data: bytes):
         page = doc[0]
     except Exception:
         raise AppError("This PDF could not be read.")
-    spans = [s for b in page.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]
-             if TAG.search(s["text"])]
+    spans = [
+        s
+        for b in page.get_text("dict")["blocks"]
+        for l in b.get("lines", [])
+        for s in l["spans"]
+        if TAG.search(s["text"])
+    ]
     for s in spans:
         page.add_redact_annot(pymupdf.Rect(s["bbox"]))
     if spans:
@@ -98,10 +106,18 @@ def _pdf_to_svg(data: bytes):
     for s in spans:
         x0, _, x1, _ = s["bbox"]
         centered = abs((x0 + x1) / 2 - W / 2) < W * 0.03
-        el = etree.SubElement(root, S.q("text"), {
-            "x": str((x0 + x1) / 2 if centered else x0), "y": str(s["origin"][1]), "font-size": str(s["size"]),
-            "fill": f"#{s['color']:06x}", "text-anchor": "middle" if centered else "start",
-            "font-weight": "bold" if s["flags"] & 16 else "normal"})
+        el = etree.SubElement(
+            root,
+            S.q("text"),
+            {
+                "x": str((x0 + x1) / 2 if centered else x0),
+                "y": str(s["origin"][1]),
+                "font-size": str(s["size"]),
+                "fill": f"#{s['color']:06x}",
+                "text-anchor": "middle" if centered else "start",
+                "font-weight": "bold" if s["flags"] & 16 else "normal",
+            },
+        )
         el.text = s["text"]
     return root
 
@@ -110,9 +126,13 @@ def describe(data: bytes, filename: str) -> dict:
     root = load_template(data, filename)
     w, h, _ = S.geometry(root)
     fonts = [S.style(e, "font-family", "") for e in root.iter(S.q("text"), S.q("tspan"))]
-    return {"tags": template_tags(root), "width_mm": round(w, 2), "height_mm": round(h, 2),
-            "size_unclear": size_unclear(root),
-            "fonts": list(dict.fromkeys(f.split(",")[0].strip(" '\"") for f in fonts if f))[:8]}
+    return {
+        "tags": template_tags(root),
+        "width_mm": round(w, 2),
+        "height_mm": round(h, 2),
+        "size_unclear": size_unclear(root),
+        "fonts": list(dict.fromkeys(f.split(",")[0].strip(" '\"") for f in fonts if f))[:8],
+    }
 
 
 def size_unclear(root) -> bool:
@@ -142,8 +162,10 @@ def _checked_rows(tags: list[str], rows: list[dict], name_field: str, warnings: 
             if lost - pictures:
                 bad.append(f"row {i} ({''.join(sorted(lost - pictures))[:8]})")
     if bad:
-        raise AppError(f"These letters would print as empty boxes: {', '.join(bad[:8])}. "
-                       "Upload a font that has them, or change the text.")
+        raise AppError(
+            f"These letters would print as empty boxes: {', '.join(bad[:8])}. "
+            "Upload a font that has them, or change the text."
+        )
     if dropped:
         warnings.append(f"Emoji cannot be printed, so we left them out ({dropped} places)")
     return rows
@@ -241,7 +263,7 @@ def _stitched(el) -> list:
         first = next(i for i, e in enumerate(ends) if e > m.start())
         last = next(i for i, e in enumerate(ends) if e >= m.end())
         if first != last:
-            runs[first:last + 1] = [(runs[first][0], "".join(t for _, t in runs[first:last + 1]))]
+            runs[first : last + 1] = [(runs[first][0], "".join(t for _, t in runs[first : last + 1]))]
     return runs
 
 
@@ -303,9 +325,11 @@ def _outline_text(root, el, row, opts, vb, mm_per_unit, warnings, label):
         if len(runs) == 1 and limit:
             src, text, _ = runs[0]
             size, bold = S.length(S.style(src, "font-size"), 16.0), _is_bold(src)
-            lines, size, scale, note = fit_text(text, size, limit, min_size, bold, (el.get("data-wrap") or "true") != "false")
+            lines, size, scale, note = fit_text(
+                text, size, limit, min_size, bold, (el.get("data-wrap") or "true") != "false"
+            )
             if note:
-                warnings.append(f"{label}: \"{text}\" {note}")
+                warnings.append(f'{label}: "{text}" {note}')
             y = _line_y(src, el, y)
             top = y - (len(lines) - 1) * size * LINE_HEIGHT / 2
             for i, line in enumerate(lines):
@@ -319,7 +343,7 @@ def _outline_text(root, el, row, opts, vb, mm_per_unit, warnings, label):
             shrink = min(1.0, max(limit / total, min_size / min(sizes)))
             scale = min(1.0, limit / (total * shrink))
             if scale < 1:
-                warnings.append(f"{label}: \"{''.join(r[1] for r in runs)}\" condensed to fit at the minimum size")
+                warnings.append(f'{label}: "{"".join(r[1] for r in runs)}" condensed to fit at the minimum size')
         pen = x - {"middle": 0.5, "end": 1.0}.get(anchor, 0.0) * total * shrink * scale
         for (src, text, _), size in zip(runs, sizes):
             if src not in placed:
@@ -357,15 +381,21 @@ def _place(nodes, x, y, w_mm, h_mm, vb, rotated=False):
 
 def grid_fit(w, h, opts: MergeOptions):
     """Best of upright and turned 90 degrees. All pieces share one size, so a grid is the dense packing."""
+
     def count(pw, ph):
         usable_w, usable_h = opts.sheet_w - 2 * opts.margin, opts.sheet_h - 2 * opts.margin
-        return (max(0, int((usable_w + opts.gap + 1e-6) // (pw + opts.gap))),
-                max(0, int((usable_h + opts.gap + 1e-6) // (ph + opts.gap))))
+        return (
+            max(0, int((usable_w + opts.gap + 1e-6) // (pw + opts.gap))),
+            max(0, int((usable_h + opts.gap + 1e-6) // (ph + opts.gap))),
+        )
+
     up, turned = count(w, h), count(h, w)
     rotated = turned[0] * turned[1] > up[0] * up[1]
     cols, rows = turned if rotated else up
     if cols * rows == 0:
-        raise AppError(f"A {w:.0f} × {h:.0f} mm piece does not fit the {opts.sheet_w:.0f} × {opts.sheet_h:.0f} mm sheet.")
+        raise AppError(
+            f"A {w:.0f} × {h:.0f} mm piece does not fit the {opts.sheet_w:.0f} × {opts.sheet_h:.0f} mm sheet."
+        )
     return cols, rows, rotated
 
 
@@ -402,8 +432,12 @@ def merge(template, rows: list[dict], opts: MergeOptions = MergeOptions()) -> Me
     missing = [t for t in tags if not any(str(r.get(t, "")).strip() for r in rows)]
     if missing:
         warnings.append(f"No data column for: {', '.join(missing)}")
-    defs = [d for d in template.iter() if isinstance(d.tag, str) and S.local(d) in
-            ("linearGradient", "radialGradient", "clipPath", "symbol", "mask", "pattern")]
+    defs = [
+        d
+        for d in template.iter()
+        if isinstance(d.tag, str)
+        and S.local(d) in ("linearGradient", "radialGradient", "clipPath", "symbol", "mask", "pattern")
+    ]
     for d in template.iter(S.q("defs")):
         defs += [c for c in d if isinstance(c.tag, str) and c not in defs]
 
@@ -430,7 +464,7 @@ def merge(template, rows: list[dict], opts: MergeOptions = MergeOptions()) -> Me
         pages = []
         for start in range(0, len(pieces), per):
             page: dict[str, list] = {"ART": [], "ENGRAVE": [], "CUT": []}
-            for k, p in enumerate(pieces[start:start + per]):
+            for k, p in enumerate(pieces[start : start + per]):
                 x = opts.margin + (k % cols) * (pw + opts.gap)
                 y = opts.margin + (k // cols) * (ph + opts.gap)
                 for name, nodes in p.items():
@@ -453,5 +487,11 @@ def merge(template, rows: list[dict], opts: MergeOptions = MergeOptions()) -> Me
     if opts.laser and not cuts:
         warnings.insert(0, "No cut lines found. Draw each cut line as a red outline, or the laser will not cut it")
     return MergeResult(
-        cut_lines=cuts, pdf=S.merge_pdfs([S.svg_to_pdf(s) for s in page_svgs]), svg=_layers_svg(pages, defs, page_w, page_h),
-        zip=buf.getvalue(), piece_svgs=piece_svgs, warnings=warnings, **stats)
+        cut_lines=cuts,
+        pdf=S.merge_pdfs([S.svg_to_pdf(s) for s in page_svgs]),
+        svg=_layers_svg(pages, defs, page_w, page_h),
+        zip=buf.getvalue(),
+        piece_svgs=piece_svgs,
+        warnings=warnings,
+        **stats,
+    )

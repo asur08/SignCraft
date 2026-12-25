@@ -1,4 +1,5 @@
 """Object storage. Keys always start with the tenant id."""
+
 import uuid
 from pathlib import Path
 
@@ -6,10 +7,26 @@ from ..db import current_tenant_id
 from ..errors import AppError
 from .security import cfg
 
-TYPES = {"pdf": "application/pdf", "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg",
-         "jpeg": "image/jpeg", "webp": "image/webp", "zip": "application/zip", "webm": "audio/webm",
-         "ogg": "audio/ogg", "m4a": "audio/mp4", "mp3": "audio/mpeg", "aac": "audio/aac",
-         "amr": "audio/amr", "mp4": "video/mp4", "3gp": "video/3gpp", "ttf": "font/ttf", "otf": "font/otf", "bin": "application/octet-stream"}
+TYPES = {
+    "pdf": "application/pdf",
+    "svg": "image/svg+xml",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "zip": "application/zip",
+    "webm": "audio/webm",
+    "ogg": "audio/ogg",
+    "m4a": "audio/mp4",
+    "mp3": "audio/mpeg",
+    "aac": "audio/aac",
+    "amr": "audio/amr",
+    "mp4": "video/mp4",
+    "3gp": "video/3gpp",
+    "ttf": "font/ttf",
+    "otf": "font/otf",
+    "bin": "application/octet-stream",
+}
 
 
 def ext_of(name: str) -> str:
@@ -22,6 +39,7 @@ def content_type(key: str) -> str:
 
 def _s3():
     import boto3  # only needed when STORAGE_BACKEND=s3
+
     return boto3.client("s3", endpoint_url=cfg().s3_endpoint or None)
 
 

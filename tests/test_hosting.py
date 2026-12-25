@@ -5,11 +5,14 @@ import pytest
 def web(app, tmp_path):
     """A second app, so the shared one keeps its real static folder."""
     from app import create_app
+
     (tmp_path / "assets").mkdir()
     (tmp_path / "index.html").write_text("<title>SignCraft</title>")
     (tmp_path / "assets" / "a.js").write_text("1")
     (tmp_path.parent / "outside.txt").write_text("private")
-    other = create_app(database_url=app.config["SC"].database_url, web_dir=tmp_path, run_worker=False, rate_limits=False)
+    other = create_app(
+        database_url=app.config["SC"].database_url, web_dir=tmp_path, run_worker=False, rate_limits=False
+    )
     return other.test_client()
 
 

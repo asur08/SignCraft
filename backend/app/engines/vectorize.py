@@ -1,4 +1,5 @@
 """Blurry logo to clean one-colour vector."""
+
 import io
 
 import numpy as np

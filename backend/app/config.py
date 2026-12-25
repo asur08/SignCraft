@@ -1,4 +1,5 @@
 """Environment-driven configuration, validated at startup."""
+
 import os
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -80,11 +81,15 @@ def load_config(**overrides) -> Config:
         raise RuntimeError("INTEGRATION_MODE must be sandbox or live")
     local_db = urlparse(cfg.database_url).hostname in ("localhost", "127.0.0.1", "::1", "db")
     if cfg.is_prod or not local_db:  # a forgotten APP_ENV must not run on dev secrets
-        weak = [n for n, v, d in (
-            ("SECRET_KEY", cfg.secret_key, DEV_SECRET),
-            ("ENCRYPTION_KEY", cfg.encryption_key, DEV_FERNET),
-            ("PLATFORM_RAZORPAY_WEBHOOK_SECRET", cfg.platform_webhook_secret, DEV_SECRET),
-        ) if v == d]
+        weak = [
+            n
+            for n, v, d in (
+                ("SECRET_KEY", cfg.secret_key, DEV_SECRET),
+                ("ENCRYPTION_KEY", cfg.encryption_key, DEV_FERNET),
+                ("PLATFORM_RAZORPAY_WEBHOOK_SECRET", cfg.platform_webhook_secret, DEV_SECRET),
+            )
+            if v == d
+        ]
         if weak:
             raise RuntimeError(f"Set these before running in production: {', '.join(weak)}")
     if cfg.is_prod and not cfg.is_sandbox and "TRUSTED_PROXY_HOPS" not in os.environ:

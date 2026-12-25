@@ -1,6 +1,7 @@
 """The message wording a shop must get approved at Meta, so it can write first to a customer.
 
 The numbers match the values each message is sent with; keep them in step with the `params` in the code."""
+
 import httpx
 
 from ..errors import AppError
@@ -22,9 +23,12 @@ def check(tenant) -> dict[str, str]:
     if not (tenant.whatsapp_business_id and tenant.whatsapp_access_token_encrypted):
         raise AppError("Save the WhatsApp Business account ID and access token first.")
     try:
-        r = httpx.get(f"https://graph.facebook.com/{cfg().graph_version}/{tenant.whatsapp_business_id}/message_templates",
-                      params={"fields": "name,status", "limit": 200}, timeout=20,
-                      headers={"Authorization": f"Bearer {decrypt(tenant.whatsapp_access_token_encrypted)}"})
+        r = httpx.get(
+            f"https://graph.facebook.com/{cfg().graph_version}/{tenant.whatsapp_business_id}/message_templates",
+            params={"fields": "name,status", "limit": 200},
+            timeout=20,
+            headers={"Authorization": f"Bearer {decrypt(tenant.whatsapp_access_token_encrypted)}"},
+        )
         r.raise_for_status()
         found = {t["name"]: t["status"] for t in r.json()["data"]}
     except (httpx.HTTPError, KeyError, ValueError, TypeError):

@@ -1,4 +1,5 @@
 """Branded estimate and GST invoice PDFs."""
+
 import io
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -62,9 +63,14 @@ def _header(tenant, title: str, number: str, customer, place: str = "", at: date
 
 
 def _totals(rows) -> str:
-    return "<hr><table>" + "".join(
-        f'<tr><td class="r">{escape(k)}</td><td class="r" style="width:110px"><b>{inr(v)}</b></td></tr>' for k, v in rows
-    ) + "</table>"
+    return (
+        "<hr><table>"
+        + "".join(
+            f'<tr><td class="r">{escape(k)}</td><td class="r" style="width:110px"><b>{inr(v)}</b></td></tr>'
+            for k, v in rows
+        )
+        + "</table>"
+    )
 
 
 def gst_words(quote) -> str:
@@ -109,16 +115,25 @@ def estimate_pdf(tenant, customer, quote) -> bytes:
         extra = "".join(f"<br>{escape(a['name'])}: {inr(a['amount'])}" for a in l["addons"])
         setup = f"<br>Design and setup: {inr(l['setup_fee'])}" if float(l["setup_fee"]) else ""
         rate = f'<td class="r">{float(l["gst_percent"]):g}%</td>' if with_gst else ""
-        rows += f"""<tr><td><b>{escape(l['name'])}</b><br><span class="m">{escape(l['detail'])}</span>{extra}{setup}</td>
-{rate}<td class="r">{inr(l.get('list', l['taxable']))}</td></tr>"""
+        rows += f"""<tr><td><b>{escape(l["name"])}</b><br><span class="m">{escape(l["detail"])}</span>{extra}{setup}</td>
+{rate}<td class="r">{inr(l.get("list", l["taxable"]))}</td></tr>"""
     head = '<th class="r">GST</th>' if with_gst else ""
-    body = _header(tenant, "Estimate", quote.quote_number, customer) + f"""
+    body = (
+        _header(tenant, "Estimate", quote.quote_number, customer)
+        + f"""
 <h2>Items</h2><table><tr><th>Item</th>{head}<th class="r">Amount</th></tr>{rows}</table>"""
+    )
     taxes = tax_rows(tenant, customer, quote.gst_amount)
-    off = sum((Decimal(str(l.get("list", l["taxable"]))) - Decimal(str(l["taxable"])) for l in quote.line_items_json), Decimal(0))
+    off = sum(
+        (Decimal(str(l.get("list", l["taxable"]))) - Decimal(str(l["taxable"])) for l in quote.line_items_json),
+        Decimal(0),
+    )
     less = [("Discount" + (" (before GST)" if taxes else ""), -off)] if off else []
-    body += _totals([*less, ("Subtotal", quote.subtotal), *taxes, ("Total", quote.total_amount)] if taxes
-                    else [*less, ("Total", quote.total_amount)])
+    body += _totals(
+        [*less, ("Subtotal", quote.subtotal), *taxes, ("Total", quote.total_amount)]
+        if taxes
+        else [*less, ("Total", quote.total_amount)]
+    )
     body += '<p class="m">Estimate valid for 7 days. Work starts after artwork approval and 50% advance.</p>'
     return _render(body)
 
@@ -128,19 +143,26 @@ def invoice_pdf(tenant, customer, job, lines: list[dict]) -> bytes:
     e, with_gst = escape, tax.charges_gst(tenant)
     place = tax.state_label(tax.place_of_supply(tenant, customer)) if tenant.gstin else ""
     show_hsn = with_gst or any(l["hsn"] for l in lines)
-    head = "<th>Item</th>" + ("<th>HSN/SAC</th>" if show_hsn else "") + '<th class="r">Qty</th>' + (
-        '<th class="r">GST</th><th class="r">Taxable value</th>' if with_gst else '<th class="r">Amount</th>')
+    head = (
+        "<th>Item</th>"
+        + ("<th>HSN/SAC</th>" if show_hsn else "")
+        + '<th class="r">Qty</th>'
+        + ('<th class="r">GST</th><th class="r">Taxable value</th>' if with_gst else '<th class="r">Amount</th>')
+    )
     rows = ""
     for l in lines:
         detail = f'<br><span class="m">{e(l["detail"])}</span>' if l["detail"] else ""
         hsn = f"<td>{e(l['hsn']) or '-'}</td>" if show_hsn else ""
-        money_cells = (f'<td class="r">{_pct(l["percent"])}</td><td class="r">{inr(l["taxable"])}</td>' if with_gst
-                       else f'<td class="r">{inr(l["taxable"] + l["gst"])}</td>')
+        money_cells = (
+            f'<td class="r">{_pct(l["percent"])}</td><td class="r">{inr(l["taxable"])}</td>'
+            if with_gst
+            else f'<td class="r">{inr(l["taxable"] + l["gst"])}</td>'
+        )
         rows += f'<tr><td><b>{e(l["name"])}</b>{detail}</td>{hsn}<td class="r">{l["quantity"]}</td>{money_cells}</tr>'
     body = _header(tenant, tax.document_title(tenant), job.invoice_number, customer, place, job.invoiced_at)
     body += f"<h2>Items</h2><table><tr>{head}</tr>{rows}</table>"
     taxable = sum((l["taxable"] for l in lines), Decimal(0))
-    totals = ([("Taxable value", taxable), *tax_rows_by_rate(tenant, customer, lines)] if with_gst else [])
+    totals = [("Taxable value", taxable), *tax_rows_by_rate(tenant, customer, lines)] if with_gst else []
     body += _totals([*totals, ("Total", job.total_amount), ("Paid", job.amount_paid), ("Balance", job.balance_due)])
     if with_gst:
         body += '<p class="m">Tax payable on reverse charge: No.</p>'
@@ -153,12 +175,17 @@ def credit_note_pdf(tenant, customer, job, number: str, reason: str, at: datetim
     """Cancels one bill in full."""
     bill = job.invoice_json or {}
     body = _header(tenant, "Credit note", number, customer, at=at)
-    body += (f"<h2>Cancels bill {escape(job.invoice_number)}</h2><p>Dated {job.invoiced_at.astimezone(tax.IST):%d %b %Y}, "
-             f"job {escape(job.job_number)}: {escape(job.title)}</p><p>Reason: {escape(reason)}</p>")
+    body += (
+        f"<h2>Cancels bill {escape(job.invoice_number)}</h2><p>Dated {job.invoiced_at.astimezone(tax.IST):%d %b %Y}, "
+        f"job {escape(job.job_number)}: {escape(job.title)}</p><p>Reason: {escape(reason)}</p>"
+    )
     gst = Decimal(str(bill.get("gst", job.gst_amount)))
     total = Decimal(str(bill.get("total", job.total_amount)))
-    body += _totals([("Taxable value", total - gst), *tax_rows(tenant, customer, gst), ("Total credited", total)]
-                    if gst else [("Total credited", total)])
+    body += _totals(
+        [("Taxable value", total - gst), *tax_rows(tenant, customer, gst), ("Total credited", total)]
+        if gst
+        else [("Total credited", total)]
+    )
     return _render(body)
 
 
@@ -168,8 +195,16 @@ MODE_WORDS = {"upi_link": "UPI", "upi_qr": "UPI", "cash": "Cash", "card": "Card"
 def receipt_pdf(tenant, customer, job, payment, number: str) -> bytes:
     """Proof of money received after the bill was made."""
     body = _header(tenant, "Receipt", number, customer, at=payment.paid_at)
-    body += (f"<h2>Payment received</h2><p>{MODE_WORDS[payment.payment_mode]} payment for bill "
-             f"{escape(job.invoice_number)}, job {escape(job.job_number)}: {escape(job.title)}</p>")
-    body += _totals([("Received", payment.amount), ("Bill total", job.total_amount), ("Paid so far", job.amount_paid),
-                     ("Balance", job.balance_due)])
+    body += (
+        f"<h2>Payment received</h2><p>{MODE_WORDS[payment.payment_mode]} payment for bill "
+        f"{escape(job.invoice_number)}, job {escape(job.job_number)}: {escape(job.title)}</p>"
+    )
+    body += _totals(
+        [
+            ("Received", payment.amount),
+            ("Bill total", job.total_amount),
+            ("Paid so far", job.amount_paid),
+            ("Balance", job.balance_due),
+        ]
+    )
     return _render(body + '<p class="m">Thank you.</p>')

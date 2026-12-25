@@ -1,4 +1,5 @@
 """Secret encryption and signed download links."""
+
 import hashlib
 import hmac
 

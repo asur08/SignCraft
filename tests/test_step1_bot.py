@@ -1,4 +1,5 @@
 """The WhatsApp bot: orders need a clear yes, unsure messages reach a person, prices are read right."""
+
 import json
 from datetime import timedelta
 
@@ -34,14 +35,48 @@ def age(tenants, p, hours):
         db.commit()
 
 
-@pytest.mark.parametrize("text", ["yes", "Yes please", "OK", "ok sir", "sheri", "ശരി", "athe", "Confirm", "ok, confirm the order",
-                                  "Confirm & Pay 50%", "go ahead", "Yes 👍"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "yes",
+        "Yes please",
+        "OK",
+        "ok sir",
+        "sheri",
+        "ശരി",
+        "athe",
+        "Confirm",
+        "ok, confirm the order",
+        "Confirm & Pay 50%",
+        "go ahead",
+        "Yes 👍",
+    ],
+)
 def test_yes(text):
     assert intake.is_yes(text)
 
 
-@pytest.mark.parametrize("text", ["don't confirm", "do not confirm", "no", "no thanks", "ok?", "confirm?", "not ok", "ok but smaller",
-                                  "yes but 5 pcs", "please", "I will confirm tomorrow", "last price?", "sir", "", "ok thanks", "venda"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "don't confirm",
+        "do not confirm",
+        "no",
+        "no thanks",
+        "ok?",
+        "confirm?",
+        "not ok",
+        "ok but smaller",
+        "yes but 5 pcs",
+        "please",
+        "I will confirm tomorrow",
+        "last price?",
+        "sir",
+        "",
+        "ok thanks",
+        "venda",
+    ],
+)
 def test_not_yes(text):
     assert not intake.is_yes(text)
 
@@ -163,42 +198,94 @@ def test_big_order_waits_for_staff(mcs):
 
 def test_yes_to_a_price_sent_from_the_counter(mcs):
     item = next(i for i in mcs.get("/rate-card") if i["name"] == "Normal Flex")
-    q = mcs.post("/quotes", {"customer_name": "Q", "phone": "9833300014", "send": True,
-                             "lines": [{"item_id": item["id"], "width": 10, "height": 10, "quantity": 1}]}, 201)
+    q = mcs.post(
+        "/quotes",
+        {
+            "customer_name": "Q",
+            "phone": "9833300014",
+            "send": True,
+            "lines": [{"item_id": item["id"], "width": 10, "height": 10, "quantity": 1}],
+        },
+        201,
+    )
     assert "Order confirmed" in say(mcs, "+919833300014", "Yes")[-1]["body"]
     assert next(x for x in mcs.get("/quotes") if x["id"] == q["id"])["status"] == "converted"
 
 
-@pytest.mark.parametrize("text", ["2 flex 6x4 feet and 1 flex 3x2 feet", "10 mugs and 5 trophies", "flex and mugs",
-                                  "8 inch trophies 10 pcs, 6 inch trophies 20 pcs"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2 flex 6x4 feet and 1 flex 3x2 feet",
+        "10 mugs and 5 trophies",
+        "flex and mugs",
+        "8 inch trophies 10 pcs, 6 inch trophies 20 pcs",
+    ],
+)
 def test_two_things_in_one_message_go_to_staff(mcs, text):
     assert nlp.several(text)
     p = "+9198333002%02d" % (len(text) % 100)
     assert "₹" not in say(mcs, p, text)[-1]["body"] and chat(mcs, p)["needs_reply"]
 
 
-@pytest.mark.parametrize("text", ["Star flex 10 x 4 adi, 2 ennam, naale 4pm", "25 wooden mementos 8 inch", "100 visiting cards by 12/12",
-                                  "acrylic trophy with uv print, 10 pcs"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Star flex 10 x 4 adi, 2 ennam, naale 4pm",
+        "25 wooden mementos 8 inch",
+        "100 visiting cards by 12/12",
+        "acrylic trophy with uv print, 10 pcs",
+    ],
+)
 def test_one_thing_is_not_several(text):
     assert not nlp.several(text)
 
 
-@pytest.mark.parametrize("text,want", [
-    ("6'6\" x 4'", ("6.5", "4", "feet")), ("6 ft 6 in x 4 ft", ("6.5", "4", "feet")), ("6'6 x 3'3", ("6.5", "3.25", "feet")),
-    ("6 x 4", ("6", "4", "feet")), ("24 x 36 inch", ("24", "36", "inches")), ("6' x 4'", ("6", "4", "feet"))])
+@pytest.mark.parametrize(
+    "text,want",
+    [
+        ("6'6\" x 4'", ("6.5", "4", "feet")),
+        ("6 ft 6 in x 4 ft", ("6.5", "4", "feet")),
+        ("6'6 x 3'3", ("6.5", "3.25", "feet")),
+        ("6 x 4", ("6", "4", "feet")),
+        ("24 x 36 inch", ("24", "36", "inches")),
+        ("6' x 4'", ("6", "4", "feet")),
+    ],
+)
 def test_sizes(text, want):
     d = nlp.dimensions(text)
     assert (d["width"], d["height"], d["unit"]) == want
 
 
-@pytest.mark.parametrize("text,want", [("1,000 pcs", 1000), ("1,00,000 pcs", 100000), ("100 visiting cards", 100), ("10-15 mugs", None),
-                                       ("-5 pcs", None), ("25 wooden mementos", 25)])
+@pytest.mark.parametrize(
+    "text,want",
+    [
+        ("1,000 pcs", 1000),
+        ("1,00,000 pcs", 100000),
+        ("100 visiting cards", 100),
+        ("10-15 mugs", None),
+        ("-5 pcs", None),
+        ("25 wooden mementos", 25),
+    ],
+)
 def test_quantities(text, want):
     assert nlp.quantity(text) == want
 
 
-@pytest.mark.parametrize("text,want", [("1,000", 1000), ("5", 5), ("5.", 5), ("around 20", 20), ("-5", None), ("10 or 15", None),
-                                       ("2.5", None), ("0", None), ("98470 12345", None), ("some", None)])
+@pytest.mark.parametrize(
+    "text,want",
+    [
+        ("1,000", 1000),
+        ("5", 5),
+        ("5.", 5),
+        ("around 20", 20),
+        ("-5", None),
+        ("10 or 15", None),
+        ("2.5", None),
+        ("0", None),
+        ("98470 12345", None),
+        ("some", None),
+    ],
+)
 def test_bare_quantity(text, want):
     assert nlp.bare_quantity(text) == want
 
@@ -210,19 +297,40 @@ def test_hundred_cards_are_one_box(mcs):
     assert "When" in last["body"]
     say(mcs, p, "tomorrow")  # 250 is not a whole number of boxes
     assert chat(mcs, p)["needs_reply"] and chat(mcs, p)["quote"] is None
-    for phone, text, count in (("+919833300016", "200 visiting cards tomorrow", "2 packs (200 pcs)"),
-                               ("+919833300017", "2 boxes visiting cards tomorrow", "2 packs (200 pcs)")):
+    for phone, text, count in (
+        ("+919833300016", "200 visiting cards tomorrow", "2 packs (200 pcs)"),
+        ("+919833300017", "2 boxes visiting cards tomorrow", "2 packs (200 pcs)"),
+    ):
         say(mcs, phone, text)
         assert count in chat(mcs, phone)["quote"]["lines"][0]
 
 
 # ---- customers who hide their number behind a WhatsApp username
 
+
 def deliver(anon, *messages, contacts=()):
-    body = json.dumps({"entry": [{"changes": [{"value": {"metadata": {"phone_number_id": "demo-mcs"},
-                                                         "contacts": list(contacts), "messages": list(messages)}}]}]}).encode()
-    return anon.client.post("/api/webhooks/whatsapp/mcs-kochi", data=body, headers={
-        "X-Hub-Signature-256": "sha256=" + sign("demo-app-secret", body)}).status_code
+    body = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "metadata": {"phone_number_id": "demo-mcs"},
+                                "contacts": list(contacts),
+                                "messages": list(messages),
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    ).encode()
+    return anon.client.post(
+        "/api/webhooks/whatsapp/mcs-kochi",
+        data=body,
+        headers={"X-Hub-Signature-256": "sha256=" + sign("demo-app-secret", body)},
+    ).status_code
 
 
 def text_msg(mid, body, **kw):
@@ -232,11 +340,18 @@ def text_msg(mid, body, **kw):
 def test_username_customer_gets_asked_for_a_number(anon, mcs):
     uid = "IN.13491208655302741918"
     who = [{"user_id": uid, "profile": {"name": "Anu", "username": "@anu"}}]
-    assert deliver(anon, text_msg("u1", "Star flex 10 x 4 feet, 1 pcs, tomorrow", from_user_id=uid), contacts=who) == 200
+    assert (
+        deliver(anon, text_msg("u1", "Star flex 10 x 4 feet, 1 pcs, tomorrow", from_user_id=uid), contacts=who) == 200
+    )
     assert "phone number" in mcs.get(f"/inbox/{uid}")[-1]["body"]
     deliver(anon, text_msg("u2", "98333 00301", from_user_id=uid), contacts=who)
     c = chat(mcs, uid)
-    assert c["hidden_number"] and c["name"] == "Anu" and c["contact_phone"] == "+919833300301" and c["quote"]["status"] == "draft"
+    assert (
+        c["hidden_number"]
+        and c["name"] == "Anu"
+        and c["contact_phone"] == "+919833300301"
+        and c["quote"]["status"] == "draft"
+    )
     mcs.post(f"/quotes/{c['quote']['id']}/send")
     assert "₹1,038.40" in mcs.get(f"/inbox/{uid}")[-1]["body"]  # in this chat, not to the typed number
     assert mcs.get("/inbox/+919833300301") == []
@@ -256,15 +371,26 @@ def test_username_chat_joins_the_number_when_it_appears(anon, mcs):
 
 def test_live_send_uses_the_user_id(tenants):
     from app.models import WhatsAppMessage
+
     with tenant_scope(tenants["mcs-kochi"].id):
-        p = whatsapp._graph_payload(WhatsAppMessage(customer_phone="IN.777", direction="out", body="b", payload_json={}))
+        p = whatsapp._graph_payload(
+            WhatsAppMessage(customer_phone="IN.777", direction="out", body="b", payload_json={})
+        )
         assert p["recipient"] == "IN.777" and "to" not in p
 
 
 def test_one_broken_message_does_not_block_the_rest(anon, mcs):
     good = "+919833300303"
-    assert deliver(anon, {"id": "b1", "type": "text", "from": "919833300304"}, text_msg("b2", "hi\u0000", **{"from": good[1:]})) == 200
+    assert (
+        deliver(
+            anon, {"id": "b1", "type": "text", "from": "919833300304"}, text_msg("b2", "hi\u0000", **{"from": good[1:]})
+        )
+        == 200
+    )
     assert "Welcome" in mcs.get(f"/inbox/{good}")[-1]["body"]
     for _ in range(6):
         mcs.post("/sandbox/run-tasks")
-    assert any(n["title"] == "A WhatsApp message could not be read" and "+919833300304" in n["body"] for n in mcs.get("/notifications"))
+    assert any(
+        n["title"] == "A WhatsApp message could not be read" and "+919833300304" in n["body"]
+        for n in mcs.get("/notifications")
+    )

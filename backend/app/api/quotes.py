@@ -27,14 +27,28 @@ def _price(d: dict) -> list[dict]:
         if item and not (item.pricing_type == "custom_quote" and s.get("amount")):
             lines.append(pricing.price_line(item, s, charge_gst))
         elif item:  # priced after the site visit
-            lines.append(pricing.manual_line(
-                name=item.name, amount=s["amount"], quantity_=s.get("quantity", 1), category=item.category,
-                percent=item.gst_percent if charge_gst else 0, item_id=str(item.id), hsn=item.hsn_code,
-                detail=text(s, "detail", 200)))
+            lines.append(
+                pricing.manual_line(
+                    name=item.name,
+                    amount=s["amount"],
+                    quantity_=s.get("quantity", 1),
+                    category=item.category,
+                    percent=item.gst_percent if charge_gst else 0,
+                    item_id=str(item.id),
+                    hsn=item.hsn_code,
+                    detail=text(s, "detail", 200),
+                )
+            )
         else:
-            lines.append(pricing.manual_line(
-                name=text(s, "name", 160, "Name the extra line."), amount=s.get("amount"), quantity_=s.get("quantity", 1),
-                percent=tax.rate(s.get("gst_percent", 18)) if charge_gst else 0, detail=text(s, "detail", 200)))
+            lines.append(
+                pricing.manual_line(
+                    name=text(s, "name", 160, "Name the extra line."),
+                    amount=s.get("amount"),
+                    quantity_=s.get("quantity", 1),
+                    percent=tax.rate(s.get("gst_percent", 18)) if charge_gst else 0,
+                    detail=text(s, "detail", 200),
+                )
+            )
     return lines
 
 
@@ -55,8 +69,9 @@ def create():
     lines = _price(d)
     if any(l["requires_site_visit"] for l in lines):
         raise AppError("This item needs a site visit before it can be quoted.")
-    customer = svc.get_or_create_customer(text(d, "customer_name", 160, "Enter the customer's name."),
-                                          text(d, "phone", 30, "Enter a WhatsApp number."))
+    customer = svc.get_or_create_customer(
+        text(d, "customer_name", 160, "Enter the customer's name."), text(d, "phone", 30, "Enter a WhatsApp number.")
+    )
     quote = intake.make_quote(customer, lines, "counter", _discount(d))
     if d.get("send"):
         intake.send_estimate(quote, customer)
@@ -79,8 +94,12 @@ def send(quote_id):
 
 @bp.get("/quotes")
 def list_quotes():
-    rows = db.execute(select(Quote, Customer).join(Customer, Customer.id == Quote.customer_id)
-                      .order_by(Quote.created_at.desc()).limit(100))
+    rows = db.execute(
+        select(Quote, Customer)
+        .join(Customer, Customer.id == Quote.customer_id)
+        .order_by(Quote.created_at.desc())
+        .limit(100)
+    )
     return ok([quote_json(q, c) for q, c in rows])
 
 
@@ -93,15 +112,22 @@ def convert(quote_id):
     if how not in ("link", "paid", "none"):
         raise AppError("Say what happened with the advance.")
     job, link = svc.convert_quote(
-        svc.find(Quote, quote_id, "Quote"), advance=how == "link", amount=d.get("amount"),
-        title=text(d, "title", 200), due_at=svc.parse_due(d.get("due_at")))
+        svc.find(Quote, quote_id, "Quote"),
+        advance=how == "link",
+        amount=d.get("amount"),
+        title=text(d, "title", 200),
+        due_at=svc.parse_due(d.get("due_at")),
+    )
     if how == "paid":
         svc.record_payment(job, d.get("amount"), text(d, "mode", 20), by=g.user.name)
     customer = svc.find(Customer, job.customer_id, "Customer")
     if link:
-        whatsapp.send(customer.phone_whatsapp, f"Order {job.job_number} confirmed. Pay the advance of "
-                      f"{documents.inr(link.amount)}: {link.link_url}", template="advance_due",
-                      params=[job.job_number, documents.inr(link.amount), link.link_url])
+        whatsapp.send(
+            customer.phone_whatsapp,
+            f"Order {job.job_number} confirmed. Pay the advance of {documents.inr(link.amount)}: {link.link_url}",
+            template="advance_due",
+            params=[job.job_number, documents.inr(link.amount), link.link_url],
+        )
     db.commit()
     return ok({"job": job_json(job, customer), "payment": payment_json(link) if link else None}, 201)
 
@@ -109,23 +135,45 @@ def convert(quote_id):
 @bp.get("/inbox")
 def inbox():
     """Chats that wait for a person come first."""
-    sessions = list(db.scalars(select(WhatsAppSession).order_by(
-        WhatsAppSession.needs_reply.desc(), WhatsAppSession.last_message_at.desc()).limit(100)))
+    sessions = list(
+        db.scalars(
+            select(WhatsAppSession)
+            .order_by(WhatsAppSession.needs_reply.desc(), WhatsAppSession.last_message_at.desc())
+            .limit(100)
+        )
+    )
     ids = {uuid.UUID(q) for s in sessions if (q := s.collected_data_json.get("quote_id"))}
     quotes = {str(q.id): q for q in db.scalars(select(Quote).where(Quote.id.in_(ids)))}
     return ok([_chat_json(s, quotes.get(s.collected_data_json.get("quote_id"))) for s in sessions])
 
 
 def _chat_json(s, quote):
-    return {"phone": s.customer_phone, "name": s.customer_name, "state": s.current_state, "last_at": iso(s.last_message_at),
-            "needs_reply": s.needs_reply, "hidden_number": not whatsapp.is_phone(s.customer_phone), "contact_phone": s.contact_phone,
-            "quote": {"id": str(quote.id), "number": quote.quote_number, "total": quote.total_amount, "status": quote.status,
-                      "lines": [f"{l['name']}, {l['detail']}" for l in quote.line_items_json]} if quote else None}
+    return {
+        "phone": s.customer_phone,
+        "name": s.customer_name,
+        "state": s.current_state,
+        "last_at": iso(s.last_message_at),
+        "needs_reply": s.needs_reply,
+        "hidden_number": not whatsapp.is_phone(s.customer_phone),
+        "contact_phone": s.contact_phone,
+        "quote": {
+            "id": str(quote.id),
+            "number": quote.quote_number,
+            "total": quote.total_amount,
+            "status": quote.status,
+            "lines": [f"{l['name']}, {l['detail']}" for l in quote.line_items_json],
+        }
+        if quote
+        else None,
+    }
 
 
 def _chat(phone: str) -> WhatsAppSession:
-    session = db.scalar(select(WhatsAppSession).where(
-        WhatsAppSession.customer_phone.in_([phone, nlp.normalize_phone(phone) or phone])).with_for_update())
+    session = db.scalar(
+        select(WhatsAppSession)
+        .where(WhatsAppSession.customer_phone.in_([phone, nlp.normalize_phone(phone) or phone]))
+        .with_for_update()
+    )
     if session is None:
         raise AppError("Conversation not found", 404, "NOT_FOUND")
     return session
@@ -154,14 +202,34 @@ def give_to_bot(phone):
 
 @bp.get("/inbox/<phone>")
 def thread(phone):
-    rows = list(db.scalars(select(WhatsAppMessage).where(WhatsAppMessage.customer_phone == phone)
-                           .order_by(WhatsAppMessage.created_at.desc()).limit(200)))
-    return ok([{"id": str(m.id), "direction": m.direction, "kind": m.kind, "body": m.body, "status": m.status,
-                "buttons": m.payload_json.get("buttons", []), "at": iso(m.created_at),
+    rows = list(
+        db.scalars(
+            select(WhatsAppMessage)
+            .where(WhatsAppMessage.customer_phone == phone)
+            .order_by(WhatsAppMessage.created_at.desc())
+            .limit(200)
+        )
+    )
+    return ok(
+        [
+            {
+                "id": str(m.id),
+                "direction": m.direction,
+                "kind": m.kind,
+                "body": m.body,
+                "status": m.status,
+                "buttons": m.payload_json.get("buttons", []),
+                "at": iso(m.created_at),
                 "document": f"/api/files/{m.payload_json['document']}" if m.payload_json.get("document") else "",
-                "filename": m.payload_json.get("filename", ""), "error": m.payload_json.get("error", ""),
-                "saving": bool(m.payload_json.get("media")) and not m.payload_json.get("document")
-                and not m.payload_json.get("error")} for m in reversed(rows)])
+                "filename": m.payload_json.get("filename", ""),
+                "error": m.payload_json.get("error", ""),
+                "saving": bool(m.payload_json.get("media"))
+                and not m.payload_json.get("document")
+                and not m.payload_json.get("error"),
+            }
+            for m in reversed(rows)
+        ]
+    )
 
 
 @bp.post("/inbox/<phone>/reply")
@@ -187,12 +255,35 @@ def retry(message_id):
 @roles("counter_staff", "designer")
 def outbox():
     """Messages waiting for a person to send them."""
-    rows = list(db.scalars(select(WhatsAppMessage).where(WhatsAppMessage.status == "manual")
-                           .order_by(WhatsAppMessage.created_at.desc()).limit(50)))
-    names = dict(db.execute(select(Customer.phone_whatsapp, Customer.name).where(
-        Customer.phone_whatsapp.in_([m.customer_phone for m in rows]))).all())
-    return ok([{"id": str(m.id), "phone": m.customer_phone, "name": names.get(m.customer_phone, ""), "body": m.body,
-                "at": iso(m.created_at), "link": whatsapp.hand_link(m)} for m in rows if whatsapp.is_phone(m.customer_phone)])
+    rows = list(
+        db.scalars(
+            select(WhatsAppMessage)
+            .where(WhatsAppMessage.status == "manual")
+            .order_by(WhatsAppMessage.created_at.desc())
+            .limit(50)
+        )
+    )
+    names = dict(
+        db.execute(
+            select(Customer.phone_whatsapp, Customer.name).where(
+                Customer.phone_whatsapp.in_([m.customer_phone for m in rows])
+            )
+        ).all()
+    )
+    return ok(
+        [
+            {
+                "id": str(m.id),
+                "phone": m.customer_phone,
+                "name": names.get(m.customer_phone, ""),
+                "body": m.body,
+                "at": iso(m.created_at),
+                "link": whatsapp.hand_link(m),
+            }
+            for m in rows
+            if whatsapp.is_phone(m.customer_phone)
+        ]
+    )
 
 
 @bp.post("/outbox/<message_id>/<any(sent, skip):result>")

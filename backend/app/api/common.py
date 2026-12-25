@@ -1,4 +1,5 @@
 """Shared request helpers and serializers."""
+
 from functools import wraps
 
 from flask import g, jsonify, request
@@ -37,19 +38,35 @@ def text(data: dict, key: str, limit: int, required: str = "") -> str:
 
 def roles(*allowed):
     """Owner is always allowed."""
+
     def wrap(fn):
         @wraps(fn)
         def inner(*a, **k):
             if g.user.role not in ("owner", *allowed):
                 raise AppError("Your role cannot do this.", 403, "FORBIDDEN")
             return fn(*a, **k)
+
         return inner
+
     return wrap
 
 
-MAGIC = {"pdf": (b"%PDF",), "png": (b"\x89PNG",), "jpg": (b"\xff\xd8\xff",), "jpeg": (b"\xff\xd8\xff",),
-         "xlsx": (b"PK\x03\x04",), "webp": (b"RIFF",), "webm": (b"\x1a\x45\xdf\xa3",), "ogg": (b"OggS",),
-         "m4a": (), "ttf": (b"\x00\x01\x00\x00", b"true"), "otf": (b"OTTO",), "mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3"), "svg": (), "csv": ()}
+MAGIC = {
+    "pdf": (b"%PDF",),
+    "png": (b"\x89PNG",),
+    "jpg": (b"\xff\xd8\xff",),
+    "jpeg": (b"\xff\xd8\xff",),
+    "xlsx": (b"PK\x03\x04",),
+    "webp": (b"RIFF",),
+    "webm": (b"\x1a\x45\xdf\xa3",),
+    "ogg": (b"OggS",),
+    "m4a": (),
+    "ttf": (b"\x00\x01\x00\x00", b"true"),
+    "otf": (b"OTTO",),
+    "mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3"),
+    "svg": (),
+    "csv": (),
+}
 
 
 def upload(field: str, allowed: tuple[str, ...], required=True) -> tuple[bytes, str] | None:
@@ -76,39 +93,99 @@ def file_url(key: str) -> str:
 
 
 def customer_json(c):
-    return {"id": str(c.id), "name": c.name, "company_name": c.company_name, "phone": c.phone_whatsapp,
-            "email": c.email, "gstin": c.gstin, "address": c.address, "state_code": c.state_code,
-            "total_orders": c.total_orders, "total_spend": c.total_spend}
+    return {
+        "id": str(c.id),
+        "name": c.name,
+        "company_name": c.company_name,
+        "phone": c.phone_whatsapp,
+        "email": c.email,
+        "gstin": c.gstin,
+        "address": c.address,
+        "state_code": c.state_code,
+        "total_orders": c.total_orders,
+        "total_spend": c.total_spend,
+    }
 
 
 def artwork_json(a):
-    return {"id": str(a.id), "version": a.version_number, "status": a.approval_status, "is_bulk": a.is_bulk_merge,
-            "rows": a.bulk_row_count, "proof_link": job_service.proof_url(a), "proof_pdf": file_url(a.proof_watermarked_url),
-            "pages": len(a.proof_pages_json), "thumb": file_url(a.proof_pages_json[0]) if a.proof_pages_json else "",
-            "source": file_url(a.source_file_url), "print_pdf": file_url(a.print_ready_pdf_url),
-            "print_svg": file_url(a.print_ready_svg_url), "approved_at": iso(a.approved_at),
-            "approved_by": a.approved_by, "approved_note": a.approved_note,
-            "feedback": a.client_feedback, "attachment": file_url(a.feedback_attachment_url), "hash": a.artwork_hash}
+    return {
+        "id": str(a.id),
+        "version": a.version_number,
+        "status": a.approval_status,
+        "is_bulk": a.is_bulk_merge,
+        "rows": a.bulk_row_count,
+        "proof_link": job_service.proof_url(a),
+        "proof_pdf": file_url(a.proof_watermarked_url),
+        "pages": len(a.proof_pages_json),
+        "thumb": file_url(a.proof_pages_json[0]) if a.proof_pages_json else "",
+        "source": file_url(a.source_file_url),
+        "print_pdf": file_url(a.print_ready_pdf_url),
+        "print_svg": file_url(a.print_ready_svg_url),
+        "approved_at": iso(a.approved_at),
+        "approved_by": a.approved_by,
+        "approved_note": a.approved_note,
+        "feedback": a.client_feedback,
+        "attachment": file_url(a.feedback_attachment_url),
+        "hash": a.artwork_hash,
+    }
 
 
 def job_json(j, customer, art=None):
-    return {"id": str(j.id), "number": j.job_number, "title": j.title, "category": j.category, "machine": j.machine_tag,
-            "specs": j.specifications_text, "quantity": j.quantity, "status": j.status, "due_at": iso(j.due_at),
-            "total": j.total_amount, "paid": j.amount_paid, "balance": j.balance_due, "payment_status": j.payment_status,
-            "gst": j.gst_amount, "hsn_code": j.hsn_code, "ready_sent_at": iso(j.ready_sent_at),
-            "cancelled_bills": [{"number": b["number"], "pdf": file_url(b["pdf"]), "credit_number": b["credit_number"],
-                                 "credit_pdf": file_url(b["credit_pdf"]), "reason": b["reason"]} for b in j.cancelled_bills_json],
-            "files": [{"name": f["name"], "url": file_url(f["key"]), "at": f["at"], "by": f["by"]} for f in j.files_json],
-            "on_credit": j.on_credit, "invoiced_at": iso(j.invoiced_at), "invoice_number": j.invoice_number, "invoice": file_url(j.invoice_pdf_url),
-            "customer": customer_json(customer), "artwork": artwork_json(art) if art else None}
+    return {
+        "id": str(j.id),
+        "number": j.job_number,
+        "title": j.title,
+        "category": j.category,
+        "machine": j.machine_tag,
+        "specs": j.specifications_text,
+        "quantity": j.quantity,
+        "status": j.status,
+        "due_at": iso(j.due_at),
+        "total": j.total_amount,
+        "paid": j.amount_paid,
+        "balance": j.balance_due,
+        "payment_status": j.payment_status,
+        "gst": j.gst_amount,
+        "hsn_code": j.hsn_code,
+        "ready_sent_at": iso(j.ready_sent_at),
+        "cancelled_bills": [
+            {
+                "number": b["number"],
+                "pdf": file_url(b["pdf"]),
+                "credit_number": b["credit_number"],
+                "credit_pdf": file_url(b["credit_pdf"]),
+                "reason": b["reason"],
+            }
+            for b in j.cancelled_bills_json
+        ],
+        "files": [{"name": f["name"], "url": file_url(f["key"]), "at": f["at"], "by": f["by"]} for f in j.files_json],
+        "on_credit": j.on_credit,
+        "invoiced_at": iso(j.invoiced_at),
+        "invoice_number": j.invoice_number,
+        "invoice": file_url(j.invoice_pdf_url),
+        "customer": customer_json(customer),
+        "artwork": artwork_json(art) if art else None,
+    }
 
 
 def payment_json(p):
     ours = p.link_url.endswith(f"/pay/{p.razorpay_payment_link_id}")  # our own page: follow the current address
-    return {"id": str(p.id), "amount": p.amount, "type": p.payment_type, "mode": p.payment_mode, "status": p.status,
-            "link_id": p.razorpay_payment_link_id, "link": f"{base_url()}/pay/{p.razorpay_payment_link_id}" if ours else p.link_url,
-            "paid_at": iso(p.paid_at), "note": p.note, "by": p.recorded_by, "receipt": file_url(p.receipt_pdf_url),
-            "voided_at": iso(p.voided_at), "voided_by": p.voided_by, "void_reason": p.void_reason}
+    return {
+        "id": str(p.id),
+        "amount": p.amount,
+        "type": p.payment_type,
+        "mode": p.payment_mode,
+        "status": p.status,
+        "link_id": p.razorpay_payment_link_id,
+        "link": f"{base_url()}/pay/{p.razorpay_payment_link_id}" if ours else p.link_url,
+        "paid_at": iso(p.paid_at),
+        "note": p.note,
+        "by": p.recorded_by,
+        "receipt": file_url(p.receipt_pdf_url),
+        "voided_at": iso(p.voided_at),
+        "voided_by": p.voided_by,
+        "void_reason": p.void_reason,
+    }
 
 
 def change_json(c):
@@ -116,6 +193,16 @@ def change_json(c):
 
 
 def quote_json(q, customer):
-    return {"id": str(q.id), "number": q.quote_number, "lines": q.line_items_json, "subtotal": q.subtotal,
-            "gst": q.gst_amount, "total": q.total_amount, "pdf": file_url(q.pdf_url), "status": q.status,
-            "source": q.source, "created_at": iso(q.created_at), "customer": customer_json(customer)}
+    return {
+        "id": str(q.id),
+        "number": q.quote_number,
+        "lines": q.line_items_json,
+        "subtotal": q.subtotal,
+        "gst": q.gst_amount,
+        "total": q.total_amount,
+        "pdf": file_url(q.pdf_url),
+        "status": q.status,
+        "source": q.source,
+        "created_at": iso(q.created_at),
+        "customer": customer_json(customer),
+    }

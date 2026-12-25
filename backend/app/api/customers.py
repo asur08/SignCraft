@@ -26,9 +26,13 @@ def gstin(data: dict) -> str:
 @roles("counter_staff")
 def ledger():
     due = func.coalesce(func.sum(Job.balance_due).filter(Job.status != "cancelled"), 0)
-    rows = db.execute(select(Customer, due).outerjoin(
-        Job, (Job.customer_id == Customer.id) & (Job.tenant_id == Customer.tenant_id)
-    ).group_by(Customer.id).order_by(due.desc(), Customer.name).limit(500))
+    rows = db.execute(
+        select(Customer, due)
+        .outerjoin(Job, (Job.customer_id == Customer.id) & (Job.tenant_id == Customer.tenant_id))
+        .group_by(Customer.id)
+        .order_by(due.desc(), Customer.name)
+        .limit(500)
+    )
     return ok([{**customer_json(c), "outstanding": d} for c, d in rows])
 
 

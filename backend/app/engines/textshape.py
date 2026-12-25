@@ -1,4 +1,5 @@
 """Shape text with HarfBuzz (needed for Malayalam conjuncts) and return vector outlines."""
+
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,8 +13,9 @@ _custom = b""
 
 @lru_cache
 def _font(name: str, bold: bool):
-    face = hb.Face(_custom if name == "Custom" else
-                   (FONT_DIR / f"{name}-{'Bold' if bold else 'Regular'}.ttf").read_bytes())
+    face = hb.Face(
+        _custom if name == "Custom" else (FONT_DIR / f"{name}-{'Bold' if bold else 'Regular'}.ttf").read_bytes()
+    )
     return hb.Font(face), face.upem, frozenset(face.unicodes)
 
 
@@ -79,8 +81,9 @@ def text_width(text: str, size: float, bold: bool = False) -> float:
     return shape(text, bold)[0] * size
 
 
-def outline(text: str, x: float, y: float, size: float, bold: bool = False, anchor: str = "start",
-            x_scale: float = 1.0) -> str:
+def outline(
+    text: str, x: float, y: float, size: float, bold: bool = False, anchor: str = "start", x_scale: float = 1.0
+) -> str:
     """SVG path data for `text` with its baseline at (x, y)."""
     width, glyphs = shape(text, bold)
     origin = x - {"start": 0.0, "middle": 0.5, "end": 1.0}.get(anchor, 0.0) * width * size * x_scale

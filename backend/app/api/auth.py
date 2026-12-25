@@ -29,13 +29,23 @@ def health():
 def me_json(user, tenant):
     cfg = current_app.config["SC"]
     ends = tenant.trial_ends_at if tenant.subscription_plan == "trial" and plans_on_sale() else None
-    return {"user": {"id": str(user.id), "name": user.name, "email": user.email, "role": user.role},
-            "tenant": {"id": str(tenant.id), "name": tenant.name, "slug": tenant.slug, "color": tenant.primary_color,
-                       "plan": tenant.subscription_plan, "charges_gst": tax.charges_gst(tenant),
-                       "trial_ends_at": ends.isoformat() if ends else None, "trial_over": trial_over(tenant),
-                       "locked": locked(tenant), "past_due": tenant.subscription_status == "past_due",
-                       "whatsapp_manual": manual_mode(tenant)},
-            "sandbox": cfg.is_sandbox and not cfg.is_prod}
+    return {
+        "user": {"id": str(user.id), "name": user.name, "email": user.email, "role": user.role},
+        "tenant": {
+            "id": str(tenant.id),
+            "name": tenant.name,
+            "slug": tenant.slug,
+            "color": tenant.primary_color,
+            "plan": tenant.subscription_plan,
+            "charges_gst": tax.charges_gst(tenant),
+            "trial_ends_at": ends.isoformat() if ends else None,
+            "trial_over": trial_over(tenant),
+            "locked": locked(tenant),
+            "past_due": tenant.subscription_status == "past_due",
+            "whatsapp_manual": manual_mode(tenant),
+        },
+        "sandbox": cfg.is_sandbox and not cfg.is_prod,
+    }
 
 
 def _start(user):
@@ -57,8 +67,11 @@ def check_password(value) -> str:
 def login():
     data = body()
     with system_scope():
-        row = db.execute(select(User, Tenant).join(Tenant, Tenant.id == User.tenant_id).where(
-            User.email == text(data, "email", 200).lower())).first()
+        row = db.execute(
+            select(User, Tenant)
+            .join(Tenant, Tenant.id == User.tenant_id)
+            .where(User.email == text(data, "email", 200).lower())
+        ).first()
     valid = check_password_hash(row[0].password_hash if row else DUMMY_HASH, str(data.get("password", ""))[:200])
     if not row or not valid or not row[1].is_active:
         raise AppError("Email or password is wrong.", 401, "BAD_LOGIN")
@@ -84,14 +97,23 @@ def signup():
             raise AppError("An account with this email already exists.", 409, "EXISTS")
         taken = set(db.scalars(select(Tenant.slug).where(Tenant.slug.like(f"{stem}%"))))
         slug = next(s for s in (stem, *(f"{stem}-{i}" for i in range(2, 9999))) if s not in taken)
-        tenant = Tenant(name=name, slug=slug, owner_name=text(data, "owner", 120), email=email,
-                        phone=text(data, "phone", 20),
-                        trial_ends_at=utcnow() + timedelta(days=current_app.config["SC"].trial_days)
-                        if plans_on_sale() else None)
+        tenant = Tenant(
+            name=name,
+            slug=slug,
+            owner_name=text(data, "owner", 120),
+            email=email,
+            phone=text(data, "phone", 20),
+            trial_ends_at=utcnow() + timedelta(days=current_app.config["SC"].trial_days) if plans_on_sale() else None,
+        )
         db.add(tenant)
         db.flush()
-        user = User(tenant_id=tenant.id, name=tenant.owner_name or name, email=email, role="owner",
-                    password_hash=generate_password_hash(password))
+        user = User(
+            tenant_id=tenant.id,
+            name=tenant.owner_name or name,
+            email=email,
+            role="owner",
+            password_hash=generate_password_hash(password),
+        )
         db.add(user)
         db.commit()
     _start(user)

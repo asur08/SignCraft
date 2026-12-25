@@ -22,8 +22,11 @@ def serialize(jobs: list[Job]) -> list[dict]:
     """Three queries in total, however many jobs."""
     customers = {c.id: c for c in db.scalars(select(Customer).where(Customer.id.in_({j.customer_id for j in jobs})))}
     arts = {}
-    for a in db.scalars(select(ArtworkVersion).where(ArtworkVersion.job_id.in_([j.id for j in jobs]))
-                        .order_by(ArtworkVersion.version_number)):
+    for a in db.scalars(
+        select(ArtworkVersion)
+        .where(ArtworkVersion.job_id.in_([j.id for j in jobs]))
+        .order_by(ArtworkVersion.version_number)
+    ):
         arts[a.job_id] = a
     return [job_json(j, customers[j.customer_id], arts.get(j.id)) for j in jobs]
 
@@ -31,12 +34,24 @@ def serialize(jobs: list[Job]) -> list[dict]:
 def _search(words: str) -> list[Job]:
     """Name, phone, job number or title, delivered and cancelled jobs included."""
     like = "%" + words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-    matches = [Job.title.ilike(like), Job.job_number.ilike(like), Customer.name.ilike(like), Customer.company_name.ilike(like)]
+    matches = [
+        Job.title.ilike(like),
+        Job.job_number.ilike(like),
+        Customer.name.ilike(like),
+        Customer.company_name.ilike(like),
+    ]
     digits = re.sub(r"\D", "", words)
     if len(digits) >= 4:
         matches.append(Customer.phone_whatsapp.like(f"%{digits}%"))
-    return list(db.scalars(select(Job).join(Customer, Customer.id == Job.customer_id).where(or_(*matches))
-                           .order_by(Job.created_at.desc()).limit(30)))
+    return list(
+        db.scalars(
+            select(Job)
+            .join(Customer, Customer.id == Job.customer_id)
+            .where(or_(*matches))
+            .order_by(Job.created_at.desc())
+            .limit(30)
+        )
+    )
 
 
 @bp.get("/jobs")
@@ -54,12 +69,19 @@ def list_jobs():
 @bp.get("/jobs/<job_id>")
 def get_job(job_id):
     job = svc.find(Job, job_id, "Job")
-    arts = db.scalars(select(ArtworkVersion).where(ArtworkVersion.job_id == job.id)
-                      .order_by(ArtworkVersion.version_number.desc()))
+    arts = db.scalars(
+        select(ArtworkVersion).where(ArtworkVersion.job_id == job.id).order_by(ArtworkVersion.version_number.desc())
+    )
     pays = db.scalars(select(Payment).where(Payment.job_id == job.id).order_by(Payment.created_at.desc()))
     changes = db.scalars(select(ChangeLog).where(ChangeLog.job_id == job.id).order_by(ChangeLog.created_at.desc()))
-    return ok({**serialize([job])[0], "changes": [change_json(c) for c in changes], "versions": [artwork_json(a) for a in arts],
-               "payments": [payment_json(p) for p in pays]})
+    return ok(
+        {
+            **serialize([job])[0],
+            "changes": [change_json(c) for c in changes],
+            "versions": [artwork_json(a) for a in arts],
+            "payments": [payment_json(p) for p in pays],
+        }
+    )
 
 
 @bp.post("/jobs")
@@ -83,19 +105,33 @@ def create():
 
 def _saved_job(key: str | None, d: dict) -> Job | None:
     job = db.scalar(select(Job).where(Job.request_key == key)) if key else None
-    if job and (job.title != text(d, "title", 200) or job.total_amount != pricing.money(pricing.num(d.get("total_amount") or 0, "Total"))):
-        raise AppError(f"This form was already saved as {job.job_number}. Open that job to change it.", 409, "ALREADY_SAVED")
+    if job and (
+        job.title != text(d, "title", 200)
+        or job.total_amount != pricing.money(pricing.num(d.get("total_amount") or 0, "Total"))
+    ):
+        raise AppError(
+            f"This form was already saved as {job.job_number}. Open that job to change it.", 409, "ALREADY_SAVED"
+        )
     return job
 
 
 def _create(d: dict, key: str | None) -> Job:
-    customer = svc.get_or_create_customer(text(d, "customer_name", 160, "Enter the customer's name."),
-                                          text(d, "phone", 30, "Enter a WhatsApp number."))
+    customer = svc.get_or_create_customer(
+        text(d, "customer_name", 160, "Enter the customer's name."), text(d, "phone", 30, "Enter a WhatsApp number.")
+    )
     job = svc.create_job(
-        customer=customer, title=text(d, "title", 200, "Give the job a title."), category=text(d, "category", 40),
-        total=d.get("total_amount") or 0, quantity=d.get("quantity") or 1, specs=text(d, "specifications", 5000),
-        due_at=svc.parse_due(d.get("due_at")), machine=d.get("machine"), gst_percent=gst_rate(d.get("gst_percent", 18)),
-        hsn=d.get("hsn_code"), request_key=key)
+        customer=customer,
+        title=text(d, "title", 200, "Give the job a title."),
+        category=text(d, "category", 40),
+        total=d.get("total_amount") or 0,
+        quantity=d.get("quantity") or 1,
+        specs=text(d, "specifications", 5000),
+        due_at=svc.parse_due(d.get("due_at")),
+        machine=d.get("machine"),
+        gst_percent=gst_rate(d.get("gst_percent", 18)),
+        hsn=d.get("hsn_code"),
+        request_key=key,
+    )
     advance = pricing.num(d.get("advance_paid") or 0, "Advance")
     if advance > 0:
         svc.record_payment(job, advance, text(d, "payment_mode", 20), by=g.user.name)
@@ -113,8 +149,11 @@ def smart_paste():
 def update(job_id):
     d, job = body(), svc.find(Job, job_id, "Job", lock=True)
     if job.status in ("delivered", "cancelled"):
-        raise AppError(f"A {job.status} job cannot be edited.", 409,
-                       "ALREADY_DELIVERED" if job.status == "delivered" else "JOB_CLOSED")
+        raise AppError(
+            f"A {job.status} job cannot be edited.",
+            409,
+            "ALREADY_DELIVERED" if job.status == "delivered" else "JOB_CLOSED",
+        )
     changes = {}
     if "title" in d:
         changes["title"] = text(d, "title", 200, "Give the job a title.")
@@ -128,8 +167,13 @@ def update(job_id):
         changes["hsn_code"] = hsn_code(d["hsn_code"])
     if "total_amount" in d:
         changes["total_amount"] = pricing.money(pricing.num(d["total_amount"], "Total"))
-    svc.edit_job(job, changes, g.user.name, reason=text(d, "reason", 300),
-                 gst_percent=gst_rate(d["gst_percent"]) if d.get("gst_percent") not in (None, "") else None)
+    svc.edit_job(
+        job,
+        changes,
+        g.user.name,
+        reason=text(d, "reason", 300),
+        gst_percent=gst_rate(d["gst_percent"]) if d.get("gst_percent") not in (None, "") else None,
+    )
     if d.get("phone"):
         svc.change_job_customer(job, text(d, "customer_name", 160), text(d, "phone", 30), g.user.name)
     if "machine" in d:
@@ -147,8 +191,9 @@ def move(job_id):
     settlement = d.get("settlement") if isinstance(d.get("settlement"), dict) else None
     if (d.get("status") in ("delivered", "cancelled")) or settlement:
         _require_counter()
-    svc.move_job(job, d.get("status"), machine=d.get("machine"), settlement=settlement,
-                 notify=d.get("notify") is not False)
+    svc.move_job(
+        job, d.get("status"), machine=d.get("machine"), settlement=settlement, notify=d.get("notify") is not False
+    )
     db.commit()
     return ok(serialize([job])[0])
 
@@ -183,9 +228,16 @@ def approve_by_staff(job_id):
     note = text(d, "note", 300)
     art.approval_status, art.approved_at, art.approved_by = "approved", utcnow(), g.user.name
     art.approved_note = f"{how}. {note}" if note else how
-    db.add(ProofAuditEvent(artwork_version_id=art.id, action="approved_by_staff", client_ip=request.remote_addr or "",
-                           user_agent=(request.user_agent.string or "")[:400], artwork_version_hash=art.artwork_hash,
-                           note=f"{g.user.name}: {art.approved_note}"))
+    db.add(
+        ProofAuditEvent(
+            artwork_version_id=art.id,
+            action="approved_by_staff",
+            client_ip=request.remote_addr or "",
+            user_agent=(request.user_agent.string or "")[:400],
+            artwork_version_hash=art.artwork_hash,
+            note=f"{g.user.name}: {art.approved_note}",
+        )
+    )
     svc.move_job(job, "approved_production")
     db.commit()
     return ok(serialize([job])[0])
@@ -195,7 +247,9 @@ def approve_by_staff(job_id):
 @roles("counter_staff")
 def pay(job_id):
     d, job = body(), svc.find(Job, job_id, "Job", lock=True)
-    svc.record_payment(job, d.get("amount"), text(d, "mode", 20), key=svc.request_key(d.get("request_key")), by=g.user.name)
+    svc.record_payment(
+        job, d.get("amount"), text(d, "mode", 20), key=svc.request_key(d.get("request_key")), by=g.user.name
+    )
     db.commit()
     return ok(serialize([job])[0], 201)
 
@@ -204,8 +258,14 @@ def pay(job_id):
 @roles("counter_staff")
 def refund(job_id):
     d, job = body(), svc.find(Job, job_id, "Job", lock=True)
-    svc.record_refund(job, d.get("amount"), text(d, "mode", 20), text(d, "reason", 300, "Say why you returned the money."),
-                      key=svc.request_key(d.get("request_key")), by=g.user.name)
+    svc.record_refund(
+        job,
+        d.get("amount"),
+        text(d, "mode", 20),
+        text(d, "reason", 300, "Say why you returned the money."),
+        key=svc.request_key(d.get("request_key")),
+        by=g.user.name,
+    )
     db.commit()
     return ok(serialize([job])[0], 201)
 
@@ -255,8 +315,15 @@ def keep_file(job_id):
     data, name = upload("file", PROOF_TYPES)
     if len(job.files_json) >= 30:
         raise AppError("This job already has 30 files.")
-    job.files_json = [*job.files_json, {"key": storage.save(data, "artwork", storage.ext_of(name)), "name": name[-120:],
-                                        "at": utcnow().isoformat(), "by": g.user.name}]
+    job.files_json = [
+        *job.files_json,
+        {
+            "key": storage.save(data, "artwork", storage.ext_of(name)),
+            "name": name[-120:],
+            "at": utcnow().isoformat(),
+            "by": g.user.name,
+        },
+    ]
     db.commit()
     return ok(serialize([job])[0], 201)
 
@@ -285,15 +352,30 @@ def credit(job_id):
 def download(key):
     data = storage.load(key)
     inline = storage.ext_of(key) in ("pdf", "png", "jpg", "jpeg")  # never render SVG from our own origin
-    return Response(data, mimetype=storage.content_type(key), headers={
-        "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename=\"{key.rsplit('/', 1)[-1]}\""})
+    return Response(
+        data,
+        mimetype=storage.content_type(key),
+        headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{key.rsplit("/", 1)[-1]}"'},
+    )
 
 
 @bp.get("/notifications")
 def notifications():
     rows = db.scalars(select(Notification).order_by(Notification.created_at.desc()).limit(40))
-    return ok([{"id": str(n.id), "kind": n.kind, "title": n.title, "body": n.body, "read": n.is_read,
-                "job_id": str(n.job_id) if n.job_id else None, "at": n.created_at.isoformat()} for n in rows])
+    return ok(
+        [
+            {
+                "id": str(n.id),
+                "kind": n.kind,
+                "title": n.title,
+                "body": n.body,
+                "read": n.is_read,
+                "job_id": str(n.job_id) if n.job_id else None,
+                "at": n.created_at.isoformat(),
+            }
+            for n in rows
+        ]
+    )
 
 
 @bp.post("/notifications/read")

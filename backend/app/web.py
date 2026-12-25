@@ -1,8 +1,11 @@
 """Serves the built frontend, so one origin carries the pages and the API."""
+
 from flask import Flask, abort, send_from_directory
 
-CSP = ("default-src 'self'; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-       "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+CSP = (
+    "default-src 'self'; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
 
 
 def register_web(app: Flask) -> None:

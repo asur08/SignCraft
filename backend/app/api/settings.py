@@ -15,22 +15,53 @@ from .common import body, iso, ok, roles, text
 from .customers import gstin
 
 bp = Blueprint("settings", __name__)
-PLAIN = {"name": 160, "tagline": 200, "owner_name": 120, "phone": 20, "email": 200, "address": 1000, "shop_hours": 160,
-         "upi_id": 100, "whatsapp_phone_number_id": 60, "whatsapp_business_id": 60, "razorpay_key_id": 60}
+PLAIN = {
+    "name": 160,
+    "tagline": 200,
+    "owner_name": 120,
+    "phone": 20,
+    "email": 200,
+    "address": 1000,
+    "shop_hours": 160,
+    "upi_id": 100,
+    "whatsapp_phone_number_id": 60,
+    "whatsapp_business_id": 60,
+    "razorpay_key_id": 60,
+}
 URLS = ("google_maps_url", "google_review_url", "logo_url")
-SECRETS = ("whatsapp_access_token", "whatsapp_app_secret", "whatsapp_verify_token", "razorpay_key_secret",
-           "razorpay_webhook_secret")
+SECRETS = (
+    "whatsapp_access_token",
+    "whatsapp_app_secret",
+    "whatsapp_verify_token",
+    "razorpay_key_secret",
+    "razorpay_webhook_secret",
+)
 
 
 def settings_json(t):
     base = base_url()
-    return {**{k: getattr(t, k) for k in (*PLAIN, *URLS, "gstin", "gst_composition", "primary_color", "slug",
-                                          "subscription_plan", "subscription_status")},
-            "trial_ends_at": iso(t.trial_ends_at) if t.subscription_plan == "trial" else None,
-            # Secrets are write-only: the API only says whether one is saved.
-            "secrets": {s: bool(getattr(t, f"{s}_encrypted")) for s in SECRETS},
-            "webhooks": {"whatsapp": f"{base}/api/webhooks/whatsapp/{t.slug}",
-                         "razorpay": f"{base}/api/webhooks/razorpay/{t.slug}"}}
+    return {
+        **{
+            k: getattr(t, k)
+            for k in (
+                *PLAIN,
+                *URLS,
+                "gstin",
+                "gst_composition",
+                "primary_color",
+                "slug",
+                "subscription_plan",
+                "subscription_status",
+            )
+        },
+        "trial_ends_at": iso(t.trial_ends_at) if t.subscription_plan == "trial" else None,
+        # Secrets are write-only: the API only says whether one is saved.
+        "secrets": {s: bool(getattr(t, f"{s}_encrypted")) for s in SECRETS},
+        "webhooks": {
+            "whatsapp": f"{base}/api/webhooks/whatsapp/{t.slug}",
+            "razorpay": f"{base}/api/webhooks/razorpay/{t.slug}",
+        },
+    }
 
 
 @bp.get("/settings")
@@ -84,8 +115,14 @@ def check_wording():
 
 
 def user_json(u):
-    return {"id": str(u.id), "name": u.name, "email": u.email, "role": u.role, "active": u.is_active,
-            "you": u.id == g.user.id}
+    return {
+        "id": str(u.id),
+        "name": u.name,
+        "email": u.email,
+        "role": u.role,
+        "active": u.is_active,
+        "you": u.id == g.user.id,
+    }
 
 
 @bp.get("/users")
@@ -133,8 +170,12 @@ def add_user():
     with system_scope():
         if db.scalar(select(User.id).where(User.email == email)):
             raise AppError("This email is already in use.", 409, "EXISTS")
-    user = User(name=text(d, "name", 120, "Enter a name."), email=email, role=d["role"],
-                password_hash=generate_password_hash(password))
+    user = User(
+        name=text(d, "name", 120, "Enter a name."),
+        email=email,
+        role=d["role"],
+        password_hash=generate_password_hash(password),
+    )
     db.add(user)
     db.commit()
     return ok({"id": str(user.id)}, 201)

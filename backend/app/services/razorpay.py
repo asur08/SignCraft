@@ -1,4 +1,5 @@
 """Razorpay payment links, subscriptions and UPI QR."""
+
 import io
 import secrets
 from urllib.parse import quote, urlencode
@@ -18,8 +19,9 @@ def _post(path: str, key_id: str, secret: str, body: dict) -> dict:
         r.raise_for_status()
         return r.json()
     except httpx.HTTPError as exc:
-        raise AppError("Razorpay did not accept the request. Check the keys in Agency settings.", 502,
-                       "PAYMENT_PROVIDER") from exc
+        raise AppError(
+            "Razorpay did not accept the request. Check the keys in Agency settings.", 502, "PAYMENT_PROVIDER"
+        ) from exc
 
 
 def own_link() -> tuple[str, str]:
@@ -34,25 +36,38 @@ def uses_razorpay(tenant) -> bool:
 
 def create_link(tenant, job, customer, amount, reference: str) -> tuple[str, str]:
     """(Razorpay's link id, Razorpay's page)."""
-    data = _post("/payment_links", tenant.razorpay_key_id, decrypt(tenant.razorpay_key_secret_encrypted), {
-        "amount": int(amount * 100), "currency": "INR", "reference_id": reference,
-        "description": f"{job.job_number} {job.title}"[:200],
-        "customer": {"name": customer.name, "contact": customer.phone_whatsapp},
-        "notify": {"sms": False, "email": False}})
+    data = _post(
+        "/payment_links",
+        tenant.razorpay_key_id,
+        decrypt(tenant.razorpay_key_secret_encrypted),
+        {
+            "amount": int(amount * 100),
+            "currency": "INR",
+            "reference_id": reference,
+            "description": f"{job.job_number} {job.title}"[:200],
+            "customer": {"name": customer.name, "contact": customer.phone_whatsapp},
+            "notify": {"sms": False, "email": False},
+        },
+    )
     return data["id"], data["short_url"]
 
 
 def cancel_link(tenant, link_id: str) -> None:
     if not cfg().is_sandbox and tenant.razorpay_key_id:
-        _post(f"/payment_links/{link_id}/cancel", tenant.razorpay_key_id,
-              decrypt(tenant.razorpay_key_secret_encrypted), {})
+        _post(
+            f"/payment_links/{link_id}/cancel",
+            tenant.razorpay_key_id,
+            decrypt(tenant.razorpay_key_secret_encrypted),
+            {},
+        )
 
 
 def upi_uri(tenant, amount, note: str) -> str:
     if not tenant.upi_id:
         return ""
     return "upi://pay?" + urlencode(
-        {"pa": tenant.upi_id, "pn": tenant.name, "am": f"{amount:.2f}", "cu": "INR", "tn": note}, quote_via=quote)
+        {"pa": tenant.upi_id, "pn": tenant.name, "am": f"{amount:.2f}", "cu": "INR", "tn": note}, quote_via=quote
+    )
 
 
 def qr_svg(uri: str) -> str:
