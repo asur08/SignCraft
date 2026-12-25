@@ -64,14 +64,34 @@ See errors:
 cd /opt/signcraft && docker compose -f compose.prod.yml --env-file .env.production logs --tail 100 app
 ```
 
-Backups run at 2:30 at night (server time) into `/var/backups/signcraft` and are kept for 14 days. They are on the same
-server, so copy them to your own computer too. Run this on your computer:
+Backups run at 2:30 at night (server time) into `/var/backups/signcraft`. Each night the app also loads the new backup
+into a spare database to prove it works. Databases are kept for 14 days; uploaded files are kept in one `files` folder.
+
+A backup on the same server is lost with the server. To send it somewhere else:
+
+1. Install rclone (`apt install rclone`) and run `rclone config` to add a place you already have, such as Google Drive.
+   Add a `crypt` layer on top, because backups hold customer details.
+2. Add `BACKUP_REMOTE=yourcryptname:signcraft` to `.env.production`.
+
+Or copy it to your own computer:
 
 ```bash
 scp -r root@YOUR_SERVER_IP:/var/backups/signcraft ./signcraft-backups
 ```
 
-Go back to a backup. Anything entered after that backup leaves the live site; the replaced database is kept on the server:
+## Know when something breaks
+
+All three are optional lines in `.env.production`, then run `scripts/deploy.sh`.
+
+- `ALERT_URL`: a private address that receives a short note when the app hits an error. A free
+  [ntfy.sh](https://ntfy.sh) topic with a long random name works, with the ntfy app on your phone.
+- `BACKUP_PING_URL`: a free [healthchecks.io](https://healthchecks.io) check. It emails you if a nightly backup fails
+  or never runs.
+- A free uptime monitor pointed at `https://your-address/api/health` tells you when the whole server is down.
+
+## Go back
+
+Restore a backup. Anything entered after that backup leaves the live site; the replaced database is kept on the server:
 
 ```bash
 cd /opt/signcraft && scripts/restore.sh /var/backups/signcraft/BACKUP_FOLDER

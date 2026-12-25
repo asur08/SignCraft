@@ -32,6 +32,10 @@ Multi-tenant B2B SaaS for Indian print, signage, trophy, UV and laser studios.
 - Only a clear yes (`is_yes`) or the estimate's own button makes an order. After a price, an order or a staff reply, anything unclear sets `needs_reply` and goes to a person; it never restarts the menu.
 - A chat address (`customer_phone` on sessions and messages) is a phone number or Meta's user ID. Check `is_phone` before treating it as a number, and never send a chat's messages to a number the customer only typed.
 - Webhooks verify signatures and are idempotent.
+- A trial that ran out or an unpaid plan only stops new work (`require_open`, `locked` in `services/plan.py`). Never block work in hand.
+- A live shop without WhatsApp keys is in `manual_mode`: messages wait as `manual` for staff to send. Do not tell staff a message was sent.
+- Calls to outside services run as background tasks, never inside a request that holds a row lock.
+- Rendering of uploaded artwork runs through `heavy()` (own process, time and memory limits).
 
 ## Design rules
 - The five job-stage plates (`data-stage` + `.plate` in `styles.css`) are the only loud colour. Everything else stays plain.

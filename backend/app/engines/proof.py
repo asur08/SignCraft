@@ -86,6 +86,10 @@ def png(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
+def preview(pdf: bytes) -> bytes:
+    return png(rasterize(pdf, "x.pdf")[0])
+
+
 def build_proof(data: bytes, filename: str, tenant_name: str) -> tuple[list[bytes], bytes]:
     """(stamped page PNGs, proof PDF = grid sheets followed by individual pages)."""
     raw = rasterize(data, filename)

@@ -82,6 +82,20 @@ def _pdf_to_svg(data: bytes):
     return root
 
 
+def describe(data: bytes, filename: str) -> dict:
+    root = load_template(data, filename)
+    w, h, _ = S.geometry(root)
+    return {"tags": template_tags(root), "width_mm": round(w, 2), "height_mm": round(h, 2)}
+
+
+def run_template(data: bytes, filename: str, rows: list[dict], opts) -> tuple["MergeResult", bytes]:
+    """The merged files, and the one-name-per-page PDF the client proof is made from."""
+    result = merge(load_template(data, filename), rows, opts)
+    # Clients check one name per page, so the proof uses pieces even when the print file is nested.
+    flat = result.pdf if not opts.nest else S.merge_pdfs([S.svg_to_pdf(s) for s in result.piece_svgs])
+    return result, flat
+
+
 def template_tags(root) -> list[str]:
     found = [m.lower() for t in root.iter(S.q("text")) for m in TAG.findall("".join(t.itertext()))]
     return list(dict.fromkeys(found))

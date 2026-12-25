@@ -22,11 +22,18 @@ def _post(path: str, key_id: str, secret: str, body: dict) -> dict:
                        "PAYMENT_PROVIDER") from exc
 
 
+def own_link() -> tuple[str, str]:
+    """(token, URL) of our own payment page."""
+    token = f"plink_{secrets.token_urlsafe(18)}"
+    return token, f"{base_url()}/pay/{token}"
+
+
+def uses_razorpay(tenant) -> bool:
+    return not cfg().is_sandbox and bool(tenant.razorpay_key_id)
+
+
 def create_link(tenant, job, customer, amount, reference: str) -> tuple[str, str]:
-    """(link id, URL). Without live Razorpay keys the URL is our own UPI QR page."""
-    if cfg().is_sandbox or not tenant.razorpay_key_id:
-        link_id = f"plink_{secrets.token_urlsafe(18)}"
-        return link_id, f"{base_url()}/pay/{link_id}"
+    """(Razorpay's link id, Razorpay's page)."""
     data = _post("/payment_links", tenant.razorpay_key_id, decrypt(tenant.razorpay_key_secret_encrypted), {
         "amount": int(amount * 100), "currency": "INR", "reference_id": reference,
         "description": f"{job.job_number} {job.title}"[:200],

@@ -11,6 +11,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from .config import load_config
 from .db import db, init_engine, pop_tenant, push_tenant, system_scope
 from .errors import AppError
+from .services.health import alert
 
 log = logging.getLogger(__name__)
 MAX_UPLOAD = 25 * 1024 * 1024
@@ -45,7 +46,6 @@ def create_app(**overrides) -> Flask:
 
 
 def _hooks(app: Flask) -> None:
-    from .api.auth import trial_over
     from .models import Tenant, User
 
     @app.before_request
@@ -66,13 +66,6 @@ def _hooks(app: Flask) -> None:
             raise AppError("Log in to continue.", 401, "UNAUTHENTICATED")
         g.user, g.tenant = row
         g.tenant_token = push_tenant(g.tenant.id)
-        if request.method not in WRITE or path.startswith(("/api/billing", "/api/auth")):
-            return
-        if g.tenant.subscription_status in ("past_due", "cancelled"):
-            raise AppError("Your subscription is not active. Renew it in Agency settings.", 402, "SUBSCRIPTION")
-        if trial_over(g.tenant):
-            raise AppError("Your free trial has ended. Your data is safe: choose a plan in Agency settings to keep "
-                           "working.", 402, "TRIAL_ENDED")
 
     @app.teardown_request
     def cleanup(_exc):
@@ -115,4 +108,5 @@ def _errors(app: Flask) -> None:
     @app.errorhandler(Exception)
     def crash(e):
         log.exception("Unhandled error")
+        alert(app.config["SC"].alert_url, "crash", f"the app hit an error ({type(e).__name__}) on {request.url_rule}. Check the logs.")
         return fail("Something broke on our side. Try again.", 500, "SERVER_ERROR")

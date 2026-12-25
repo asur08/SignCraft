@@ -1,6 +1,7 @@
 """Outbound WhatsApp. Sandbox records the message; live goes through the outbox to Meta's Graph API."""
 import re
 from datetime import timedelta
+from urllib.parse import quote
 
 import httpx
 from sqlalchemy import select
@@ -47,6 +48,11 @@ def who(address: str, name: str = "", contact_phone: str = "") -> str:
     return f"{name} ({number})" if name else number if is_phone(address) or contact_phone else "a customer with a hidden number"
 
 
+def manual_mode(tenant) -> bool:
+    """A live server, but this shop has not connected WhatsApp yet: staff send each message from their own phone."""
+    return not cfg().is_sandbox and not (tenant.whatsapp_phone_number_id and tenant.whatsapp_access_token_encrypted)
+
+
 def current_tenant() -> Tenant:
     return db.scalar(select(Tenant).where(Tenant.id == current_tenant_id()))
 
@@ -55,16 +61,25 @@ def send(phone: str, body: str, *, buttons=None, document: str = "", filename: s
          params=None) -> WhatsAppMessage:
     """Queue one message. `template` is the approved template used when the reply window has closed."""
     kind = "buttons" if buttons else "document" if document else "text"
+    manual = manual_mode(current_tenant())
     msg = WhatsAppMessage(
         customer_phone=phone, direction="out", kind=kind, body=body,
-        status="simulated" if cfg().is_sandbox else "queued",
+        status="manual" if manual else "simulated" if cfg().is_sandbox else "queued",
         payload_json={"buttons": buttons or [], "document": document, "filename": filename, "template": template,
                       "params": params or []})
     db.add(msg)
     db.flush()
-    if not cfg().is_sandbox:
+    if msg.status == "queued":
         enqueue("send_whatsapp", {"message_id": str(msg.id)})
     return msg
+
+
+def hand_link(msg: WhatsAppMessage) -> str:
+    """Opens the shop's own WhatsApp with the message ready. Staff press Send there."""
+    text, document = msg.body, msg.payload_json.get("document")
+    if document:
+        text += f"\n{public_file_url(document)}"
+    return f"https://wa.me/{msg.customer_phone.lstrip('+')}?text={quote(text, safe='')}"
 
 
 def _within_window(phone: str) -> bool:

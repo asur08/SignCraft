@@ -22,6 +22,14 @@ def live(app, monkeypatch):
     """Live mode with a fake Meta: replies maps part of a URL to its answer."""
     monkeypatch.setitem(app.config, "SC", dataclasses.replace(app.config["SC"], integration_mode="live"))
     replies = {}
+    # A live shop needs its WhatsApp keys, or messages are left for staff to send by hand.
+    from app.db import db, system_scope
+    from app.models import Tenant
+    from app.services import security
+    with app.app_context(), system_scope():
+        shop = db.scalar(select(Tenant).where(Tenant.slug == "mcs-kochi"))
+        shop.whatsapp_access_token_encrypted = security.encrypt("test-token")
+        db.commit()
 
     def answer(url):
         return next(r for part, r in replies.items() if part in url)
@@ -38,7 +46,10 @@ def live(app, monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda url, **kw: answer(url))
     monkeypatch.setattr(httpx, "get", lambda url, **kw: answer(url))
     monkeypatch.setattr(httpx, "stream", lambda method, url, **kw: Stream(answer(url)))
-    return replies
+    yield replies
+    with app.app_context(), system_scope():
+        db.scalar(select(Tenant).where(Tenant.slug == "mcs-kochi")).whatsapp_access_token_encrypted = ""
+        db.commit()
 
 
 def hook(anon, value):

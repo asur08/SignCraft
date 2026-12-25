@@ -9,6 +9,9 @@ from ..db import db, system_scope
 from ..errors import AppError
 from ..models import Tenant, User, utcnow
 from ..services import gst as tax
+from ..services.health import check as health_check
+from ..services.plan import locked, plans_on_sale, trial_over
+from ..services.whatsapp import manual_mode
 from .common import body, limiter, ok, text
 
 bp = Blueprint("auth", __name__)
@@ -18,21 +21,20 @@ DUMMY_HASH = generate_password_hash("not-a-real-password")
 
 @bp.get("/health")
 def health():
+    if wrong := health_check():
+        raise AppError(f"Not working: {', '.join(wrong)}", 503, "UNHEALTHY")
     return ok({"status": "up"})
-
-
-def trial_over(tenant) -> bool:
-    """A shop on the free trial past its end date can still look, but not change anything, until it buys a plan."""
-    return tenant.subscription_plan == "trial" and tenant.trial_ends_at is not None and tenant.trial_ends_at <= utcnow()
 
 
 def me_json(user, tenant):
     cfg = current_app.config["SC"]
-    ends = tenant.trial_ends_at if tenant.subscription_plan == "trial" else None
+    ends = tenant.trial_ends_at if tenant.subscription_plan == "trial" and plans_on_sale() else None
     return {"user": {"id": str(user.id), "name": user.name, "email": user.email, "role": user.role},
             "tenant": {"id": str(tenant.id), "name": tenant.name, "slug": tenant.slug, "color": tenant.primary_color,
                        "plan": tenant.subscription_plan, "charges_gst": tax.charges_gst(tenant),
-                       "trial_ends_at": ends.isoformat() if ends else None, "trial_over": trial_over(tenant)},
+                       "trial_ends_at": ends.isoformat() if ends else None, "trial_over": trial_over(tenant),
+                       "locked": locked(tenant), "past_due": tenant.subscription_status == "past_due",
+                       "whatsapp_manual": manual_mode(tenant)},
             "sandbox": cfg.is_sandbox and not cfg.is_prod}
 
 
@@ -84,7 +86,8 @@ def signup():
         slug = next(s for s in (stem, *(f"{stem}-{i}" for i in range(2, 9999))) if s not in taken)
         tenant = Tenant(name=name, slug=slug, owner_name=text(data, "owner", 120), email=email,
                         phone=text(data, "phone", 20),
-                        trial_ends_at=utcnow() + timedelta(days=current_app.config["SC"].trial_days))
+                        trial_ends_at=utcnow() + timedelta(days=current_app.config["SC"].trial_days)
+                        if plans_on_sale() else None)
         db.add(tenant)
         db.flush()
         user = User(tenant_id=tenant.id, name=tenant.owner_name or name, email=email, role="owner",

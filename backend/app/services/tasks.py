@@ -3,10 +3,12 @@ import logging
 import threading
 from datetime import timedelta
 
+from flask import current_app, has_app_context
 from sqlalchemy import select
 
 from ..db import db, system_scope, tenant_scope
 from ..models import BackgroundTask, utcnow
+from .health import alert
 
 log = logging.getLogger(__name__)
 HANDLERS: dict = {}
@@ -36,6 +38,8 @@ def gave_up(kind: str):
 
 def _give_up(task: BackgroundTask) -> None:
     task.status = "failed"
+    if has_app_context():
+        alert(current_app.config["SC"].alert_url, "task", f"a background task ({task.kind}) failed for good. Check the logs.")
     if fn := GAVE_UP.get(task.kind):
         fn(task.payload_json, task.last_error)
 
@@ -104,8 +108,9 @@ def start_worker(app, interval: float = 2.0) -> threading.Event:
             while not stop.wait(interval):
                 try:
                     run_due()
-                except Exception:
+                except Exception as exc:
                     log.exception("Worker loop error")
+                    alert(app.config["SC"].alert_url, "worker", f"the background worker hit an error ({type(exc).__name__}).")
                 finally:
                     db.remove()
 

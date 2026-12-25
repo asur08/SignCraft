@@ -159,6 +159,28 @@ def retry(message_id):
     return ok()
 
 
+@bp.get("/outbox")
+@roles("counter_staff", "designer")
+def outbox():
+    """Messages waiting for a person to send them."""
+    rows = list(db.scalars(select(WhatsAppMessage).where(WhatsAppMessage.status == "manual")
+                           .order_by(WhatsAppMessage.created_at.desc()).limit(50)))
+    names = dict(db.execute(select(Customer.phone_whatsapp, Customer.name).where(
+        Customer.phone_whatsapp.in_([m.customer_phone for m in rows]))).all())
+    return ok([{"id": str(m.id), "phone": m.customer_phone, "name": names.get(m.customer_phone, ""), "body": m.body,
+                "at": iso(m.created_at), "link": whatsapp.hand_link(m)} for m in rows if whatsapp.is_phone(m.customer_phone)])
+
+
+@bp.post("/outbox/<message_id>/<any(sent, skip):result>")
+@roles("counter_staff", "designer")
+def outbox_done(message_id, result):
+    msg = svc.find(WhatsAppMessage, message_id, "Message", lock=True)
+    if msg.status == "manual":
+        msg.status = "by_hand" if result == "sent" else "not_sent"
+        db.commit()
+    return ok()
+
+
 @bp.get("/stats")
 def stats():
     unread = db.scalar(select(func.count(WhatsAppSession.id)).where(WhatsAppSession.needs_reply.is_(True)))

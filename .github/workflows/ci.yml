@@ -43,3 +43,15 @@ jobs:
           curl -sf -b jar http://localhost:8000/api/inbox | grep -q 'Biju Varma'
       - if: failure()
         run: docker compose -f compose.demo.yml logs
+      - name: A backup is made, read back and restored
+        run: |
+          printf '%s\n' SITE_DOMAIN=ci.example.com POSTGRES_PASSWORD=ci-only "SECRET_KEY=$(openssl rand -hex 32)" \
+            "ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')" > .env.production
+          prod=(docker compose -f compose.prod.yml --env-file .env.production)
+          "${prod[@]}" up -d --wait --no-build app
+          "${prod[@]}" exec -T app sh -c 'echo kept > /app/storage/marker'
+          export BACKUP_DIR=$RUNNER_TEMP/backups
+          scripts/backup.sh
+          "${prod[@]}" exec -T app rm /app/storage/marker
+          scripts/restore.sh "$(ls -d "$BACKUP_DIR"/20* | tail -1)"
+          "${prod[@]}" exec -T app grep -q kept /app/storage/marker
