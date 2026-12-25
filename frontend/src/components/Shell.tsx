@@ -130,7 +130,10 @@ export default function Shell() {
       </aside>
       <main id="main" className="min-w-0 flex-1 pb-(--tabs)">
         {offline && (
-          <p role="status" className="border-b border-rule bg-wait-tint px-4 py-3 font-semibold text-wait md:px-8">
+          <p
+            role="status"
+            className="sticky top-0 z-10 border-b border-rule bg-wait-tint px-4 py-3 font-semibold text-wait md:px-8"
+          >
             No internet. What you see may be old, and changes are not saved until it is back.
           </p>
         )}

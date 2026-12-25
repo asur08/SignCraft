@@ -156,6 +156,7 @@ def test_app_can_be_installed(tmp_path):
     register_web(site)
     client = site.test_client()
     assert client.get("/sw.js").data == b"sw.js" and "javascript" in client.get("/sw.js").mimetype
+    assert "sandbox" not in client.get("/sw.js").headers["Content-Security-Policy"]
     assert client.get("/manifest.webmanifest").data == b"manifest.webmanifest"
     assert client.get("/track/abc").data == b"index.html"
     assert client.post("/share").status_code == 303

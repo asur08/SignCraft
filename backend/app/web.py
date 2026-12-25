@@ -34,6 +34,7 @@ def register_web(app: Flask) -> None:
         if path in APP_FILES and (root / path).is_file():
             resp = send_from_directory(root, path)
             resp.headers["Cache-Control"] = "no-cache"
+            resp.headers["Content-Security-Policy"] = CSP  # the default "sandbox" takes storage away from sw.js
             return resp
         resp = send_from_directory(root, "index.html")
         resp.headers["Cache-Control"] = "no-cache"
