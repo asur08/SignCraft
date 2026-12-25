@@ -174,8 +174,8 @@ def spec_from(data: dict, item) -> dict:
     return spec
 
 
-def make_quote(customer, lines: list[dict], source: str) -> Quote:
-    q = pricing.price_quote(lines)
+def make_quote(customer, lines: list[dict], source: str, discount: Decimal = Decimal(0)) -> Quote:
+    q = pricing.price_quote(lines, discount)
     quote = Quote(quote_number=f"QT-{next_number('next_quote_number')}", customer_id=customer.id,
                   line_items_json=pricing.to_json(q["lines"]), subtotal=q["subtotal"], gst_amount=q["gst_amount"],
                   total_amount=q["total_amount"], status="draft", source=source)

@@ -6,7 +6,7 @@ from ..db import db, system_scope, tenant_scope
 from ..errors import AppError
 from ..models import ArtworkVersion, Customer, Job, Notification, Payment, ProofAuditEvent, Tenant, utcnow
 from ..services import jobs as svc
-from ..services import razorpay, storage, whatsapp
+from ..services import documents, razorpay, storage, whatsapp
 from ..services.security import read_file_token
 from .common import body, iso, limiter, ok, text, upload
 
@@ -81,9 +81,11 @@ def approve(token):
         _audit(art, "approved")
         svc.move_job(job, "approved_production")
         customer = svc.find(Customer, job.customer_id, "Customer")
-        whatsapp.send(customer.phone_whatsapp, f"Approved: {job.title} v{art.version_number}. Work on {job.job_number} "
-                      "starts now. Thank you!", template="proof_approved", params=[job.title, job.job_number])
-        db.add(Notification(kind="approved", title=f"{job.job_number} approved, ready for machine", job_id=job.id))
+        whatsapp.send(customer.phone_whatsapp, f"Approved: {job.title} v{art.version_number}. We will start work on "
+                      f"{job.job_number} soon. Thank you!", template="proof_approved", params=[job.title, job.job_number])
+        db.add(Notification(kind="approved", job_id=job.id,
+                            title=f"{job.job_number} approved, ready for machine"
+                            + (". No advance yet" if job.total_amount and not job.amount_paid else "")))
         db.commit()
         return ok({"status": "approved", "approved_at": iso(art.approved_at)})
 
@@ -107,22 +109,49 @@ def changes(token):
         return ok({"status": "changes_requested"})
 
 
-@bp.get("/public/pay/<link_id>")
-@limiter.limit("60/minute")
-def pay_page(link_id):
+CLAIMED = "Customer says they have paid"
+
+
+def _payment(link_id: str) -> Payment:
     with system_scope():
         # Our page keeps its address when Razorpay's own id replaces the token.
         p = db.scalar(select(Payment).where(
             (Payment.razorpay_payment_link_id == link_id) | Payment.link_url.endswith("/pay/" + link_id, autoescape=True)))
     if p is None:
         raise AppError("This payment link is not valid.", 404, "NOT_FOUND")
+    return p
+
+
+@bp.post("/public/pay/<link_id>/claim")
+@limiter.limit("10/minute")
+def claim(link_id):
+    """The customer says they paid by UPI. Staff check the bank app; nothing is marked paid here."""
+    p = _payment(link_id)
+    with tenant_scope(p.tenant_id):
+        job = svc.find(Job, p.job_id, "Job", lock=True)
+        p = svc.find(Payment, p.id, "Payment", lock=True)
+        if p.status == "pending" and p.note != CLAIMED and job.balance_due > 0:
+            p.note = CLAIMED
+            customer = svc.find(Customer, job.customer_id, "Customer")
+            db.add(Notification(kind="payment_claimed", title=f"Check {job.job_number}: {customer.name} says they paid",
+                                body=f"{documents.inr(p.amount)}. Look in your bank app, then tap Received on the job.",
+                                job_id=job.id))
+            db.commit()
+        return ok()
+
+
+@bp.get("/public/pay/<link_id>")
+@limiter.limit("60/minute")
+def pay_page(link_id):
+    p = _payment(link_id)
     with tenant_scope(p.tenant_id):
         job, tenant = svc.find(Job, p.job_id, "Job"), whatsapp.current_tenant()
         live = p.status == "pending" and job.balance_due > 0
         uri = razorpay.upi_uri(tenant, p.amount, job.job_number) if live else ""
         return ok({"tenant": {"name": tenant.name, "color": tenant.primary_color, "phone": tenant.phone},
                    "job": {"number": job.job_number, "title": job.title}, "amount": p.amount, "status": p.status,
-                   "payable": live, "online_url": p.provider_url if live else "", "upi_uri": uri, "upi_id": tenant.upi_id if live else "", "qr": razorpay.qr_svg(uri)})
+                   "payable": live, "cancelled": job.status == "cancelled",
+                   "claimed": p.note == CLAIMED, "online_url": p.provider_url if live else "", "upi_uri": uri, "upi_id": tenant.upi_id if live else "", "qr": razorpay.qr_svg(uri)})
 
 
 @bp.get("/public/files/<token>")

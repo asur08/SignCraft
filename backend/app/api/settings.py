@@ -7,7 +7,7 @@ from werkzeug.security import generate_password_hash
 from ..db import db, system_scope
 from ..errors import AppError
 from ..models import ROLES, User
-from ..services import razorpay, whatsapp
+from ..services import whatsapp
 from ..services.security import base_url, encrypt
 from ..services.jobs import find
 from .auth import check_password
@@ -126,15 +126,3 @@ def add_user():
     db.add(user)
     db.commit()
     return ok({"id": str(user.id)}, 201)
-
-
-@bp.post("/billing/subscribe")
-@roles()
-def subscribe():
-    plan = body().get("plan")
-    if plan not in ("starter", "pro"):
-        raise AppError("Choose a plan.")
-    t = whatsapp.current_tenant()
-    t.razorpay_subscription_id, url = razorpay.create_subscription(t, plan)
-    db.commit()  # the plan changes only when Razorpay's webhook confirms payment
-    return ok({"url": url, "subscription_id": t.razorpay_subscription_id})

@@ -115,11 +115,44 @@ def price_line(item, spec: dict, charge_gst: bool = True) -> dict:
             "taxable": taxable, "gst": gst, "total": taxable + gst}
 
 
-def price_quote(lines: list[dict]) -> dict:
+def price_quote(lines: list[dict], discount: Decimal = Decimal(0)) -> dict:
+    """discount is money off the final total, GST included."""
+    if discount:
+        total = sum((l["total"] for l in lines), Decimal(0))
+        if not 0 < discount < total:
+            raise AppError("The discount must be less than the total.")
+        lines = [{**new, "list": old["taxable"]} for old, new in zip(lines, apportion(lines, total - discount))]
     subtotal = sum((l["taxable"] for l in lines), Decimal("0.00"))
     gst = sum((l["gst"] for l in lines), Decimal("0.00"))
     return {"lines": lines, "subtotal": subtotal, "gst_amount": gst, "total_amount": subtotal + gst,
             "requires_site_visit": any(l["requires_site_visit"] for l in lines)}
+
+
+def apportion(lines: list[dict], total: Decimal) -> list[dict]:
+    """Share a new GST-inclusive total over the lines by size, keeping each line's own GST rate.
+
+    A discount (or a changed price) then never invents a blended rate, and the lines add up exactly."""
+    was = sum((Decimal(str(l["taxable"])) + Decimal(str(l["gst"])) for l in lines), Decimal(0))
+    if not was:
+        raise AppError("This estimate has no priced items.")
+    out, left = [], money(total)
+    for i, l in enumerate(lines):
+        share = left if i == len(lines) - 1 else money((Decimal(str(l["taxable"])) + Decimal(str(l["gst"]))) * total / was)
+        left -= share
+        gst = gst_from_inclusive(share, Decimal(str(l["gst_percent"])))
+        out.append({**l, "taxable": share - gst, "gst": gst, "total": share})
+    return out
+
+
+def manual_line(*, name: str, amount, percent, quantity_=1, category="print_stationery", item_id=None, hsn="",
+                detail="") -> dict:
+    """A line whose price staff typed: an extra, or a site-visit board priced after the visit. Amount is before GST."""
+    taxable, percent = money(num(amount, "Price", strict=True)), Decimal(percent)
+    gst = money(taxable * percent / 100)
+    qty = quantity(quantity_)
+    return {"item_id": item_id, "name": name, "category": category, "quantity": qty, "gst_percent": percent,
+            "hsn": hsn, "requires_site_visit": False, "detail": detail or f"{qty} × {name}", "addons": [],
+            "setup_fee": Decimal("0.00"), "taxable": taxable, "gst": gst, "total": taxable + gst}
 
 
 def gst_from_inclusive(total: Decimal, percent: Decimal) -> Decimal:

@@ -95,6 +95,9 @@ def job_json(j, customer, art=None):
             "specs": j.specifications_text, "quantity": j.quantity, "status": j.status, "due_at": iso(j.due_at),
             "total": j.total_amount, "paid": j.amount_paid, "balance": j.balance_due, "payment_status": j.payment_status,
             "gst": j.gst_amount, "hsn_code": j.hsn_code,
+            "cancelled_bills": [{"number": b["number"], "pdf": file_url(b["pdf"]), "credit_number": b["credit_number"],
+                                 "credit_pdf": file_url(b["credit_pdf"]), "reason": b["reason"]} for b in j.cancelled_bills_json],
+            "files": [{"name": f["name"], "url": file_url(f["key"]), "at": f["at"], "by": f["by"]} for f in j.files_json],
             "on_credit": j.on_credit, "invoiced_at": iso(j.invoiced_at), "invoice_number": j.invoice_number, "invoice": file_url(j.invoice_pdf_url),
             "customer": customer_json(customer), "artwork": artwork_json(art) if art else None}
 

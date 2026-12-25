@@ -84,6 +84,8 @@ class Tenant(Timestamps, Base):
     trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     past_due_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # first failed charge
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    next_credit_number: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    credit_fy: Mapped[str] = mapped_column(String(7), default="", server_default="")
     next_quote_number: Mapped[int] = mapped_column(Integer, default=1001)
     next_job_number: Mapped[int] = mapped_column(Integer, default=1001)
     next_invoice_number: Mapped[int] = mapped_column(Integer, default=1001)
@@ -185,6 +187,8 @@ class Job(TenantScoped, Base):
     # Set once, on the day the bill is made. The bill is never made again.
     invoiced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invoice_json: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    cancelled_bills_json: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")  # with their credit notes
+    files_json: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")  # kept files that are not proofs
     request_key: Mapped[str | None] = mapped_column(String(64))  # one per "New job" form, so a retry cannot save it twice
     assigned_to_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     __table_args__ = (

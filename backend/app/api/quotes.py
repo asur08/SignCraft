@@ -1,6 +1,6 @@
 import uuid
 
-from flask import Blueprint
+from flask import Blueprint, g
 from sqlalchemy import func, select
 
 from ..db import db
@@ -21,16 +21,31 @@ def _price(d: dict) -> list[dict]:
         raise AppError("Add at least one item.")
     charge_gst, lines = tax.charges_gst(whatsapp.current_tenant()), []
     for s in specs:
-        item = svc.find(RateCardItem, s.get("item_id"), "Rate card item")
-        if not item.is_active:
+        item = svc.find(RateCardItem, s.get("item_id"), "Rate card item") if s.get("item_id") else None
+        if item and not item.is_active:
             raise AppError(f"{item.name} is switched off in the rate card.")
-        lines.append(pricing.price_line(item, s, charge_gst))
+        if item and not (item.pricing_type == "custom_quote" and s.get("amount")):
+            lines.append(pricing.price_line(item, s, charge_gst))
+        elif item:  # priced after the site visit
+            lines.append(pricing.manual_line(
+                name=item.name, amount=s["amount"], quantity_=s.get("quantity", 1), category=item.category,
+                percent=item.gst_percent if charge_gst else 0, item_id=str(item.id), hsn=item.hsn_code,
+                detail=text(s, "detail", 200)))
+        else:
+            lines.append(pricing.manual_line(
+                name=text(s, "name", 160, "Name the extra line."), amount=s.get("amount"), quantity_=s.get("quantity", 1),
+                percent=tax.rate(s.get("gst_percent", 18)) if charge_gst else 0, detail=text(s, "detail", 200)))
     return lines
+
+
+def _discount(d: dict):
+    return pricing.money(pricing.num(d.get("discount") or 0, "Discount"))
 
 
 @bp.post("/quotes/calculate")
 def calculate():
-    return ok(pricing.price_quote(_price(body())))
+    d = body()
+    return ok(pricing.price_quote(_price(d), _discount(d)))
 
 
 @bp.post("/quotes")
@@ -42,7 +57,7 @@ def create():
         raise AppError("This item needs a site visit before it can be quoted.")
     customer = svc.get_or_create_customer(text(d, "customer_name", 160, "Enter the customer's name."),
                                           text(d, "phone", 30, "Enter a WhatsApp number."))
-    quote = intake.make_quote(customer, lines, "counter")
+    quote = intake.make_quote(customer, lines, "counter", _discount(d))
     if d.get("send"):
         intake.send_estimate(quote, customer)
     db.commit()
@@ -72,10 +87,19 @@ def list_quotes():
 @bp.post("/quotes/<quote_id>/convert")
 @roles("counter_staff")
 def convert(quote_id):
-    job, link = svc.convert_quote(svc.find(Quote, quote_id, "Quote"), advance=bool(body().get("advance", True)))
+    d = body()
+    how = d.get("advance", "link")
+    how = "link" if how is True else "none" if how is False else how
+    if how not in ("link", "paid", "none"):
+        raise AppError("Say what happened with the advance.")
+    job, link = svc.convert_quote(
+        svc.find(Quote, quote_id, "Quote"), advance=how == "link", amount=d.get("amount"),
+        title=text(d, "title", 200), due_at=svc.parse_due(d.get("due_at")))
+    if how == "paid":
+        svc.record_payment(job, d.get("amount"), text(d, "mode", 20), by=g.user.name)
     customer = svc.find(Customer, job.customer_id, "Customer")
     if link:
-        whatsapp.send(customer.phone_whatsapp, f"Order {job.job_number} confirmed. Pay the 50% advance of "
+        whatsapp.send(customer.phone_whatsapp, f"Order {job.job_number} confirmed. Pay the advance of "
                       f"{documents.inr(link.amount)}: {link.link_url}", template="advance_due",
                       params=[job.job_number, documents.inr(link.amount), link.link_url])
     db.commit()

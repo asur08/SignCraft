@@ -161,7 +161,6 @@ def test_trial_ends_and_then_only_reading_and_billing_work(app):
                            "category": "trophies_mementos", "total_amount": "100"}, 402)
     assert r["code"] == "TRIAL_ENDED"
     assert len(api.get("/jobs")) == 1
-    assert api.client.post("/api/billing/subscribe", headers=H, json={"plan": "pro"}).status_code != 402
     api.post("/auth/password", {"current_password": PASSWORD, "new_password": "another-pass-1"})
     tenant_row(app, "trial@bills.example", trial_ends_at=None)  # no end date: demo and pilot shops
     job(api, "9895100043")

@@ -55,6 +55,15 @@ def next_number(field: str) -> int:
     return value
 
 
+def next_credit_number() -> str:
+    tenant, fy = _locked_tenant(), tax.financial_year()
+    if tenant.credit_fy != fy:
+        tenant.credit_fy, tenant.next_credit_number = fy, 1
+    value = tenant.next_credit_number
+    tenant.next_credit_number = value + 1
+    return f"CN/{fy}/{value:04d}"
+
+
 def next_invoice_number() -> str:
     """INV/2026-27/0001: one unbroken series per financial year, restarting each April (at most 16 characters)."""
     tenant, fy = _locked_tenant(), tax.financial_year()
@@ -312,9 +321,13 @@ def capture_link(link_id: str, payment_id: str, amount: Decimal) -> Job | None:
         _refund_due(job, excess, "The job is cancelled but the customer paid" if job.status == "cancelled"
                     else "The customer paid too much:")
     customer = find(Customer, job.customer_id, "Customer")
-    tail = "Paid in full." if job.balance_due == 0 else f"Balance {documents.inr(job.balance_due)}."
-    whatsapp.send(customer.phone_whatsapp, f"Received {documents.inr(amount)} for {job.job_number}. {tail} Thank you!",
-                  template="payment_received", params=[documents.inr(amount), job.job_number])
+    if job.status == "cancelled":
+        whatsapp.send(customer.phone_whatsapp, f"We received {documents.inr(amount)} for {job.job_number}, but this job "
+                      "was cancelled. We will contact you to return it.")
+    else:
+        tail = "Paid in full." if job.balance_due == 0 else f"Balance {documents.inr(job.balance_due)}."
+        whatsapp.send(customer.phone_whatsapp, f"Received {documents.inr(amount)} for {job.job_number}. {tail} Thank you!",
+                      template="payment_received", params=[documents.inr(amount), job.job_number])
     db.add(Notification(kind="payment", title=f"{documents.inr(amount)} received for {job.job_number}", job_id=job.id))
     finalize(job)
     return job
@@ -342,6 +355,10 @@ def move_job(job: Job, status: str, *, machine=None, settlement: dict | None = N
         if art and art.approval_status != "approved":
             raise AppError(f"The client has not approved v{art.version_number} yet. Machine work is locked.", 409,
                            "PROOF_NOT_APPROVED")
+    if status in ("ready_pickup", "delivered") and status != job.status and not job.total_amount:
+        raise AppError("Add a price to this job before pickup.", 409, "NO_PRICE")
+    if status == "cancelled" and job.invoice_number:
+        raise AppError("This job has a bill. Cancel the bill with a credit note first.", 409, "HAS_BILL")
     if machine:
         job.machine_tag = machine_tag(machine)
     if status == job.status:
@@ -403,7 +420,7 @@ def finalize(job: Job) -> None:
 
 
 def issue_invoice(job: Job) -> str:
-    """Made once, at delivery, with the balance shown. A bill the customer holds must never change."""
+    """Made once, when staff ask or at delivery. A bill the customer holds never changes; a credit note cancels it."""
     if job.invoice_number:
         return job.invoice_pdf_url
     tenant, customer = whatsapp.current_tenant(), find(Customer, job.customer_id, "Customer")
@@ -418,20 +435,41 @@ def issue_invoice(job: Job) -> str:
     return job.invoice_pdf_url
 
 
+def _quote_of(job: Job) -> Quote | None:
+    quote = db.scalar(select(Quote).where(Quote.id == job.quote_id)) if job.quote_id else None
+    return quote if quote and quote.line_items_json else None
+
+
+def credit_note(job: Job, reason: str, by: str) -> None:
+    """Cancel a wrong bill. It stays on the job, and a fresh bill can then be made."""
+    if not job.invoice_number:
+        raise AppError("This job has no bill to cancel.", 409, "NO_BILL")
+    tenant, customer = whatsapp.current_tenant(), find(Customer, job.customer_id, "Customer")
+    number, now = next_credit_number(), utcnow()
+    pdf = storage.save(documents.credit_note_pdf(tenant, customer, job, number, reason, now), "invoices", "pdf")
+    job.cancelled_bills_json = [*job.cancelled_bills_json, {
+        "number": job.invoice_number, "at": (job.invoiced_at or now).isoformat(), "pdf": job.invoice_pdf_url,
+        "bill": job.invoice_json, "credit_number": number, "credit_at": now.isoformat(), "credit_pdf": pdf,
+        "reason": reason, "by": by}]
+    job.invoice_number, job.invoiced_at, job.invoice_pdf_url, job.invoice_json = None, None, "", {}
+
+
 def invoice_lines(job: Job) -> list[dict]:
     """One line per quoted item when the job came from a quote whose amounts still match, else one line for the job."""
     D = pricing.money
-    quote = db.scalar(select(Quote).where(Quote.id == job.quote_id)) if job.quote_id else None
-    if quote and quote.line_items_json:
+    quote = _quote_of(job)
+    if quote:
         codes = {str(i.id): i.hsn_code for i in db.scalars(select(RateCardItem).where(
             RateCardItem.id.in_({uuid.UUID(l["item_id"]) for l in quote.line_items_json if l.get("item_id")})))}
         lines = [{"name": l["name"], "detail": l.get("detail", ""), "hsn": l.get("hsn") or codes.get(l.get("item_id"), ""),
                   "quantity": l["quantity"], "taxable": D(l["taxable"]), "percent": D(l["gst_percent"]), "gst": D(l["gst"])}
                  for l in quote.line_items_json]
-        if (sum(l["taxable"] + l["gst"] for l in lines) == job.total_amount
-                and sum(l["gst"] for l in lines) == job.gst_amount
-                and (len(lines) > 1 or lines[0]["quantity"] == job.quantity)):
-            return lines
+        if len(lines) > 1 or lines[0]["quantity"] == job.quantity:
+            if sum(l["taxable"] + l["gst"] for l in lines) != job.total_amount:  # the price was changed or discounted
+                lines = [{**l, "percent": l["gst_percent"]} for l in pricing.apportion(
+                    [{**l, "gst_percent": l["percent"]} for l in lines], job.total_amount)]
+            if sum(l["gst"] for l in lines) == job.gst_amount:
+                return lines
     taxable = job.total_amount - job.gst_amount
     percent = (job.gst_amount * 100 / taxable).quantize(Decimal(1)) if taxable and job.gst_amount else ZERO
     return [{"name": job.title, "detail": job.specifications_text, "hsn": job.hsn_code, "quantity": job.quantity,
@@ -495,12 +533,17 @@ def edit_job(job: Job, changes: dict, by: str, *, gst_percent=None, reason: str 
             continue
         setattr(job, field, new)
         log.append({"what": EDITABLE[field], "from": _shown(old), "to": _shown(new)})
+    if job.invoice_number and (job.total_amount != old_total or gst_percent is not None or "quantity" in changes
+                               and any(c["what"] == EDITABLE["quantity"] for c in log)):
+        raise AppError("This job has a bill. Cancel the bill with a credit note before changing the price.", 409, "HAS_BILL")
     if job.total_amount < job.amount_paid:
         raise AppError("Total cannot be less than what is already paid.")
     if job.total_amount != old_total or gst_percent is not None:
         if gst_percent is None and not old_total:
             gst_percent = 18  # the same default as a new job
-        if gst_percent is None:
+        if gst_percent is None and (quote := _quote_of(job)):  # each item keeps its own rate
+            job.gst_amount = sum((l["gst"] for l in pricing.apportion(quote.line_items_json, job.total_amount)), ZERO)
+        elif gst_percent is None:
             job.gst_amount = pricing.money(job.total_amount * old_gst / old_total)
         else:
             job.gst_amount = pricing.gst_from_inclusive(job.total_amount, Decimal(gst_percent) if charges else ZERO)
@@ -544,6 +587,8 @@ def change_job_customer(job: Job, name: str, phone: str, by: str) -> None:
     old = find(Customer, job.customer_id, "Customer")
     if e164 == old.phone_whatsapp:
         return
+    if job.invoice_number:
+        raise AppError("This job has a bill. Cancel the bill with a credit note first.", 409, "HAS_BILL")
     taken = db.scalar(select(Customer.id).where(Customer.phone_whatsapp == e164))
     others = db.scalar(select(func.count(Job.id)).where(Job.customer_id == old.id, Job.id != job.id))
     if not taken and not others:
@@ -563,18 +608,22 @@ def proof_url(art: ArtworkVersion) -> str:
     return f"{base_url()}/proof/{art.approval_token}"
 
 
-def convert_quote(quote: Quote, advance: bool = True) -> tuple[Job, Payment | None]:
+def convert_quote(quote: Quote, advance: bool = True, *, amount=None, title: str = "", due_at=None
+                  ) -> tuple[Job, Payment | None]:
     quote = find(Quote, quote.id, "Quote", lock=True)
     if quote.status == "converted":
         raise AppError("This quote is already a job.", 409, "ALREADY_CONVERTED")
     if not quote.line_items_json or quote.total_amount <= 0:
         raise AppError("This quote has no price yet.")
-    first = quote.line_items_json[0]
+    first, more = quote.line_items_json[0], len(quote.line_items_json) - 1
     customer = find(Customer, quote.customer_id, "Customer")
     job = create_job(
-        customer=customer, title=first["name"], category=first["category"], total=quote.total_amount,
-        gst=quote.gst_amount, quantity=first["quantity"], quote_id=quote.id,
-        due_at=parse_due(first.get("due_at")), specs="\n".join(l["detail"] for l in quote.line_items_json))
+        customer=customer, title=title or first["name"] + (f" + {more} more" if more else ""),
+        category=first["category"], total=quote.total_amount, gst=quote.gst_amount, quantity=first["quantity"],
+        quote_id=quote.id, due_at=due_at or parse_due(first.get("due_at")),
+        specs="\n".join(f"{l['name']}: {l['detail']}" if more else l["detail"] for l in quote.line_items_json))
     quote.status = "converted"
-    half = pricing.money(quote.total_amount / 2)
-    return job, payment_link(job, half, "advance") if advance and half > 0 else None
+    ask = pricing.money(pricing.num(amount, "Advance", strict=True)) if amount else pricing.money(quote.total_amount / 2)
+    if ask > quote.total_amount:
+        raise AppError("The advance cannot be more than the total.")
+    return job, payment_link(job, ask, "advance") if advance and ask > 0 else None

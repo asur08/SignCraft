@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from ..db import db
 from ..engines import pricing
 from ..errors import AppError
-from ..models import ArtworkVersion, ChangeLog, Customer, Job, Notification, Payment, User
+from ..models import ArtworkVersion, ChangeLog, Customer, Job, Notification, Payment, User, utcnow
 from ..services import jobs as svc
 from ..services import nlp, storage
 from ..services.gst import hsn_code
@@ -199,13 +199,35 @@ def artwork(job_id):
     return ok(artwork_json(art), 201)
 
 
+@bp.post("/jobs/<job_id>/files")
+@roles("designer", "counter_staff")
+def keep_file(job_id):
+    job = svc.find(Job, job_id, "Job", lock=True)
+    data, name = upload("file", PROOF_TYPES)
+    if len(job.files_json) >= 30:
+        raise AppError("This job already has 30 files.")
+    job.files_json = [*job.files_json, {"key": storage.save(data, "artwork", storage.ext_of(name)), "name": name[-120:],
+                                        "at": utcnow().isoformat(), "by": g.user.name}]
+    db.commit()
+    return ok(serialize([job])[0], 201)
+
+
 @bp.post("/jobs/<job_id>/invoice")
 @roles("counter_staff")
 def invoice(job_id):
     job = svc.find(Job, job_id, "Job", lock=True)
-    if job.status != "delivered":
-        raise AppError("An invoice can be made after delivery.")
+    if job.status == "cancelled" or not job.total_amount:
+        raise AppError("A bill needs a priced job that is not cancelled.")
     svc.issue_invoice(job)
+    db.commit()
+    return ok(serialize([job])[0])
+
+
+@bp.post("/jobs/<job_id>/credit-note")
+@roles("counter_staff")
+def credit(job_id):
+    job = svc.find(Job, job_id, "Job", lock=True)
+    svc.credit_note(job, text(body(), "reason", 300, "Say why the bill is wrong."), g.user.name)
     db.commit()
     return ok(serialize([job])[0])
 

@@ -113,8 +113,11 @@ def test_razorpay_webhook(anon, mcs, new_job):
 
 
 def test_platform_billing_webhook_locks_and_unlocks(anon, hub):
-    sub = hub.post("/billing/subscribe", {"plan": "starter"})["subscription_id"]
-    hub.post("/billing/subscribe", {"plan": "free"}, 400)
+    sub = "sub_by_hand_1"  # plans are collected by hand now; an operator records the subscription
+    with system_scope():
+        shop = db.scalar(select(Tenant).where(Tenant.slug == "kochi-print-hub"))
+        shop.razorpay_subscription_id = sub
+        db.commit()
 
     def event(name, at):
         body = json.dumps({"event": name, "created_at": at, "payload": {"subscription": {"entity": {"id": sub}}}}).encode()

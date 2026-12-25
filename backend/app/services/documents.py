@@ -110,13 +110,15 @@ def estimate_pdf(tenant, customer, quote) -> bytes:
         setup = f"<br>Design and setup: {inr(l['setup_fee'])}" if float(l["setup_fee"]) else ""
         rate = f'<td class="r">{float(l["gst_percent"]):g}%</td>' if with_gst else ""
         rows += f"""<tr><td><b>{escape(l['name'])}</b><br><span class="m">{escape(l['detail'])}</span>{extra}{setup}</td>
-{rate}<td class="r">{inr(l['taxable'])}</td></tr>"""
+{rate}<td class="r">{inr(l.get('list', l['taxable']))}</td></tr>"""
     head = '<th class="r">GST</th>' if with_gst else ""
     body = _header(tenant, "Estimate", quote.quote_number, customer) + f"""
 <h2>Items</h2><table><tr><th>Item</th>{head}<th class="r">Amount</th></tr>{rows}</table>"""
     taxes = tax_rows(tenant, customer, quote.gst_amount)
-    body += _totals([("Subtotal", quote.subtotal), *taxes, ("Total", quote.total_amount)] if taxes
-                    else [("Total", quote.total_amount)])
+    off = sum((Decimal(str(l.get("list", l["taxable"]))) - Decimal(str(l["taxable"])) for l in quote.line_items_json), Decimal(0))
+    less = [("Discount" + (" (before GST)" if taxes else ""), -off)] if off else []
+    body += _totals([*less, ("Subtotal", quote.subtotal), *taxes, ("Total", quote.total_amount)] if taxes
+                    else [*less, ("Total", quote.total_amount)])
     body += '<p class="m">Estimate valid for 7 days. Work starts after artwork approval and 50% advance.</p>'
     return _render(body)
 
@@ -145,6 +147,19 @@ def invoice_pdf(tenant, customer, job, lines: list[dict]) -> bytes:
     elif tenant.gstin:
         body += f'<p class="m">{tax.COMPOSITION_NOTE}</p>'
     return _render(body + f'<p class="m">Job {e(job.job_number)}. Thank you for your business.</p>')
+
+
+def credit_note_pdf(tenant, customer, job, number: str, reason: str, at: datetime) -> bytes:
+    """Cancels one bill in full."""
+    bill = job.invoice_json or {}
+    body = _header(tenant, "Credit note", number, customer, at=at)
+    body += (f"<h2>Cancels bill {escape(job.invoice_number)}</h2><p>Dated {job.invoiced_at.astimezone(tax.IST):%d %b %Y}, "
+             f"job {escape(job.job_number)}: {escape(job.title)}</p><p>Reason: {escape(reason)}</p>")
+    gst = Decimal(str(bill.get("gst", job.gst_amount)))
+    total = Decimal(str(bill.get("total", job.total_amount)))
+    body += _totals([("Taxable value", total - gst), *tax_rows(tenant, customer, gst), ("Total credited", total)]
+                    if gst else [("Total credited", total)])
+    return _render(body)
 
 
 MODE_WORDS = {"upi_link": "UPI", "upi_qr": "UPI", "cash": "Cash", "card": "Card", "bank_transfer": "Bank transfer"}

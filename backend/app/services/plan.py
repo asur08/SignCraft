@@ -29,7 +29,7 @@ def require_open(tenant) -> None:
     if not locked(tenant):
         return
     if tenant.subscription_status in ("past_due", "cancelled"):
-        raise AppError("Your subscription is not active, so new jobs are paused. Work in hand still works. Renew it in "
-                       "Agency settings.", 402, "SUBSCRIPTION")
-    raise AppError("Your free trial has ended, so new jobs are paused. Work in hand still works. Choose a plan in "
-                   "Agency settings.", 402, "TRIAL_ENDED")
+        raise AppError("Your subscription is not active, so new jobs are paused. Work in hand still works. Contact us to "
+                       "renew.", 402, "SUBSCRIPTION")
+    raise AppError("Your free trial has ended, so new jobs are paused. Work in hand still works. Contact us to "
+                   "choose a plan.", 402, "TRIAL_ENDED")

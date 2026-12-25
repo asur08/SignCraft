@@ -48,17 +48,6 @@ def cancel_link(tenant, link_id: str) -> None:
               decrypt(tenant.razorpay_key_secret_encrypted), {})
 
 
-def create_subscription(tenant, plan: str) -> tuple[str, str]:
-    if cfg().is_sandbox:
-        sub_id = f"sub_{secrets.token_urlsafe(12)}"
-        return sub_id, ""
-    if not cfg().plan_ids.get(plan):
-        raise AppError("This plan is not on sale yet.", 503, "PLAN_UNAVAILABLE")
-    data = _post("/subscriptions", cfg().platform_key_id, cfg().platform_key_secret, {
-        "plan_id": cfg().plan_ids[plan], "total_count": 120, "notes": {"tenant_id": str(tenant.id), "plan": plan}})
-    return data["id"], data["short_url"]
-
-
 def upi_uri(tenant, amount, note: str) -> str:
     if not tenant.upi_id:
         return ""
