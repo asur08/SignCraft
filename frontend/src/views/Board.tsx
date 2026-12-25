@@ -63,8 +63,8 @@ export default function Board() {
       <div role="group" aria-label="Show" className="segmented max-md:order-1">{Object.entries(FILTERS).map(([k, v]) => <button key={k} aria-pressed={only === k} onClick={() => set('only', k)}>{v}</button>)}</div>
       <select className="field w-auto max-md:order-1 max-md:flex-1" aria-label="Machine" value={machine} onChange={e => set('machine', e.target.value)}>
         <option value="">All machines</option>{Object.entries(MACHINES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-      <button className="btn max-md:px-3" onClick={() => setSharing(true)}><Link2 size={18} /><span className="max-md:sr-only">Order form link</span></button>
-      <input type="search" className="field max-md:order-2 md:w-52" aria-label="Search jobs" placeholder="Name, phone or job no." value={words} onChange={e => setWords(e.target.value)} />
+      <button className="btn max-md:px-3" onClick={() => setSharing(true)}><Link2 size={18} /><span className="max-[90rem]:sr-only">Order form link</span></button>
+      <input type="search" className="field max-md:order-2 md:w-48" aria-label="Search jobs" placeholder="Name, phone or job no." value={words} onChange={e => setWords(e.target.value)} />
       <button className="btn btn-main" onClick={() => openBox('new', '1')}><Plus size={18} />New job</button>
     </header>
     {me.user.role === 'owner' && <Setup onShare={() => setSharing(true)} />}
