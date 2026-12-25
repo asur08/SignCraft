@@ -40,6 +40,7 @@ def slabs(a, b, c):
             {"min": 51, "max": None, "rate": str(c)}]
 
 
+INSTANT = ("Star Flex", "Acrylic Star Trophy")  # the bot sends these prices by itself
 RATES = [
     ("flex_signage", "Normal Flex", "per_sqft", 12, 10, {}, FLEX_ADDONS, 18),
     ("flex_signage", "Star Flex", "per_sqft", 22, 10, {}, FLEX_ADDONS, 18),
@@ -187,7 +188,8 @@ def run() -> None:
         for cat, name, kind, rate, minimum, tiers, addons, gst in RATES:
             if name not in have:
                 db.add(RateCardItem(category=cat, name=name, pricing_type=kind, base_rate=rate, min_chargeable_units=minimum,
-                                    tier_json=tiers, addons_json=addons, gst_percent=gst))
+                                    tier_json=tiers, addons_json=addons, gst_percent=gst, instant_price=name in INSTANT,
+                                    pack_size=100 if "box of 100" in name else 1))
         db.flush()
         if not db.scalar(select(Job.id).limit(1)):
             _jobs()

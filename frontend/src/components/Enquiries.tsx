@@ -52,7 +52,7 @@ function EnquiryDialog({ e, onClose }: { e: Enquiry; onClose: () => void }) {
         {item?.pricing_type === 'per_sqft' && <div className="grid grid-cols-3 gap-2">{num('width', 'Width')}{num('height', 'Height')}<Field label="Unit"><Select value={spec.unit} options={opt(['feet', 'inches', 'cm', 'mm'])} onChange={set('unit')} /></Field></div>}
         {sizes.length > 0 && <Field label="Size"><Select value={spec.size || sizes[0]} options={opt(sizes)} onChange={set('size')} /></Field>}
         {item?.pricing_type === 'sheet_laser' && <div className="grid grid-cols-2 gap-2">{num('sheets', 'Sheets each')}{num('minutes', 'Laser minutes each')}</div>}
-        {item && item.pricing_type !== 'custom_quote' && <Field label="Quantity"><input className="field" type="number" min={1} value={spec.quantity} onChange={set('quantity')} /></Field>}
+        {item && item.pricing_type !== 'custom_quote' && <Field label={item.pack_size > 1 ? `Pieces (one pack has ${item.pack_size})` : 'Quantity'}><input className="field" type="number" min={1} value={spec.quantity} onChange={set('quantity')} /></Field>}
         {item?.pricing_type === 'custom_quote' && <p className="rounded-md bg-stop-tint p-3 font-semibold text-stop">Needs a site visit. Call them and price it by hand.</p>}
         <div className="flex gap-2"><button className="btn" disabled={busy} onClick={close}>Close enquiry</button>
           <button className="btn btn-main flex-1" disabled={busy || !item || item.pricing_type === 'custom_quote' || (item.pricing_type === 'sheet_laser' && !spec.minutes)} onClick={quote}>Make estimate</button></div>

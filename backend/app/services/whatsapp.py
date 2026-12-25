@@ -33,6 +33,20 @@ MEDIA_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "aud
              "application/pdf": "pdf"}
 
 
+USER_ID = re.compile(r"[A-Z]{2}\.[A-Za-z0-9._-]{1,150}")
+
+
+def is_phone(address: str) -> bool:
+    """A chat address is a phone number, or Meta's user ID when the customer uses a username and hides the number."""
+    return address.startswith("+")
+
+
+def who(address: str, name: str = "", contact_phone: str = "") -> str:
+    """A customer in words. Meta's ID means nothing to staff."""
+    number = address if is_phone(address) else contact_phone or "number hidden"
+    return f"{name} ({number})" if name else number if is_phone(address) or contact_phone else "a customer with a hidden number"
+
+
 def current_tenant() -> Tenant:
     return db.scalar(select(Tenant).where(Tenant.id == current_tenant_id()))
 
@@ -62,7 +76,8 @@ def _within_window(phone: str) -> bool:
 
 def _graph_payload(msg: WhatsAppMessage) -> dict:
     p = msg.payload_json
-    base = {"messaging_product": "whatsapp", "to": msg.customer_phone.lstrip("+")}
+    address = msg.customer_phone
+    base = {"messaging_product": "whatsapp", **({"to": address.lstrip("+")} if is_phone(address) else {"recipient": address})}
     if p.get("template") and not _within_window(msg.customer_phone):
         return {**base, "type": "template", "template": {
             "name": p["template"], "language": {"code": "en"},
@@ -117,7 +132,7 @@ def mark_failed(msg: WhatsAppMessage, code=None) -> None:
         return
     msg.status = "failed"
     msg.payload_json = {**msg.payload_json, "error": _reason(code)}
-    db.add(Notification(kind="message_failed", title=f"WhatsApp message to {msg.customer_phone} was not delivered",
+    db.add(Notification(kind="message_failed", title=f"WhatsApp message to {who(msg.customer_phone)} was not delivered",
                         body=f"Reason: {_reason(code)}.\n{msg.body[:200]}"))
 
 
@@ -200,5 +215,5 @@ def _media_lost(payload: dict, error: str) -> None:
         return
     why = "it is over 25 MB" if "25 MB" in error else "WhatsApp did not give it to us"
     msg.payload_json = {**msg.payload_json, "error": f"this file could not be saved because {why}. Ask them to send it again"}
-    db.add(Notification(kind="media_failed", title=f"A file from {msg.customer_phone} could not be saved",
+    db.add(Notification(kind="media_failed", title=f"A file from {who(msg.customer_phone)} could not be saved",
                         body=f"Reason: {why}. Ask the customer to send it again."))

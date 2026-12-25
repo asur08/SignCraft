@@ -18,6 +18,7 @@ export const useMe = () => useOutletContext<Me>()
 export default function Shell() {
   const qc = useQueryClient()
   const me = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/auth/me'), staleTime: 60000 })
+  const waiting = useQuery({ queryKey: ['stats'], queryFn: () => api<{ needs_human: number }>('/stats'), refetchInterval: 15000, enabled: !!me.data }).data?.needs_human ?? 0
   if (me.isLoading) return <Loading />
   if (me.error instanceof ApiError && me.error.status === 401) return <Navigate to="/login" replace />
   if (!me.data) return <div className="p-6"><p className="mb-3">{me.error?.message}</p><button className="btn" onClick={() => me.refetch()}>Try again</button></div>
@@ -35,9 +36,10 @@ export default function Shell() {
       </div>
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-20 flex h-(--tabs) border-t border-rule bg-surface pb-[env(safe-area-inset-bottom)] md:static md:h-auto md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:border-0 md:px-3 md:pb-0">
         {links.map(({ to, label, short, icon: Icon }) =>
-          <NavLink key={to} to={to} end={to === '/'} aria-label={label}
-            className={({ isActive }) => `flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-xs md:min-h-11 md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded-md md:px-3 md:text-base ${isActive ? 'font-bold text-ink shadow-[inset_0_3px_0_var(--color-ink)] md:bg-ink md:text-surface md:shadow-none' : 'font-medium text-quiet md:hover:bg-fill md:hover:text-ink'}`}>
+          <NavLink key={to} to={to} end={to === '/'} aria-label={to === '/quotes' && waiting ? `${label}, ${waiting} waiting for a reply` : label}
+            className={({ isActive }) => `relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-xs md:min-h-11 md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded-md md:px-3 md:text-base ${isActive ? 'font-bold text-ink shadow-[inset_0_3px_0_var(--color-ink)] md:bg-ink md:text-surface md:shadow-none' : 'font-medium text-quiet md:hover:bg-fill md:hover:text-ink'}`}>
             <Icon size={20} strokeWidth={1.8} className="shrink-0" /><span className="hidden truncate md:inline">{label}</span><span className="md:hidden">{short}</span>
+            {to === '/quotes' && waiting > 0 && <span aria-hidden="true" className="absolute top-1 left-1/2 ml-1.5 rounded-full bg-stop-fill px-1.5 text-xs font-bold text-white md:static md:ml-auto">{waiting}</span>}
           </NavLink>)}
       </nav>
       <div className="mx-3 hidden items-center border-t border-rule py-3 pl-3 md:flex">

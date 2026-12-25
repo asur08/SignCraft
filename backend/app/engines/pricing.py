@@ -73,7 +73,9 @@ def _tiered(item, spec, qty):
     for t in sorted(tiers, key=lambda t: t["min"]):
         if qty >= t["min"] and (t.get("max") is None or qty <= t["max"]):
             rate = Decimal(str(t["rate"]))
-            return rate * qty, Decimal(0), f"{qty} pcs {size} @ ₹{money(rate)}"
+            pack = getattr(item, "pack_size", None) or 1
+            count = f"{qty} packs ({qty * pack} pcs)" if pack > 1 else f"{qty} pcs"
+            return rate * qty, Decimal(0), f"{count} {size} @ ₹{money(rate)}"
     raise AppError(f"No price slab covers {qty} pieces")
 
 

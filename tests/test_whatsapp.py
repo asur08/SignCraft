@@ -26,7 +26,7 @@ def test_flex_quote_to_job(mcs):
     assert "How many" in say(mcs, p, "6 x 4 feet")[-1]["body"]
     assert "When" in say(mcs, p, "2")[-1]["body"]
     last = say(mcs, p, "tomorrow 4pm")[-1]
-    assert "₹1,246.08" in last["body"] and [b["id"] for b in last["buttons"]] == ["confirm_order", "talk_designer"]
+    assert "₹1,246.08" in last["body"] and [b["id"].split(":")[0] for b in last["buttons"]] == ["confirm_order", "talk_designer"]
     assert mcs.client.get(last["document"]).data.startswith(b"%PDF")
     last = say(mcs, p, "Confirm & Pay Advance", "confirm_order")[-1]
     assert "₹623.04" in last["body"] and "/pay/" in last["body"]

@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Users } from 'lucide-react'
-import { api, inr, STATES, tel, type Customer, type Job } from '../lib/api'
+import { api, inr, STAGES, STATES, tel, type Customer, type Job } from '../lib/api'
+import DeliverDialog from '../components/DeliverDialog'
+import JobDrawer from '../components/JobDrawer'
 import { Dialog, Empty, Field, formObject, Select, State, useAction } from '../components/ui'
 
 export default function Customers() {
@@ -18,10 +20,16 @@ export default function Customers() {
 
 function Detail({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ['customer', id], queryFn: () => api<Customer & { jobs: Job[] }>(`/customers/${id}`) }), { run, busy } = useAction(), c = q.data
-  return <Dialog side title={c?.name ?? 'Customer'} onClose={onClose}><State q={q}>{c && <><form key={c.id} className="grid gap-3 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); const json = formObject(e.currentTarget); run(() => api(`/customers/${id}`, { method: 'PATCH', json }), 'Customer saved') }}>
-    <Field label="Name"><input className="field" name="name" defaultValue={c.name} required /></Field><Field label="Company"><input className="field" name="company_name" defaultValue={c.company_name} /></Field><Field label="Email"><input className="field" name="email" type="email" defaultValue={c.email} /></Field><Field label="GSTIN"><input className="field" name="gstin" defaultValue={c.gstin} /></Field>
+  const [job, setJob] = useState(''), [delivering, setDelivering] = useState<Job | null>(null)
+  return <><Dialog side title={c?.name ?? 'Customer'} onClose={onClose}><State q={q}>{c && <><form key={c.id} className="grid gap-3 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); const json = formObject(e.currentTarget); run(() => api(`/customers/${id}`, { method: 'PATCH', json }), 'Customer saved') }}>
+    <Field label="Name"><input className="field" name="name" defaultValue={c.name} required /></Field><Field label="Company"><input className="field" name="company_name" defaultValue={c.company_name} /></Field><Field label="WhatsApp number"><input className="field" name="phone" type="tel" defaultValue={tel(c.phone)} required /></Field><Field label="Email"><input className="field" name="email" type="email" defaultValue={c.email} /></Field><Field label="GSTIN"><input className="field" name="gstin" defaultValue={c.gstin} /></Field>
     <Field label="Address" className="sm:col-span-2"><textarea className="field" name="address" rows={2} defaultValue={c.address} /></Field>
     <Field label="State" hint="For the place of supply on GST bills. A GSTIN decides it when there is one."><Select name="state_code" empty="Same as our shop" options={STATES} defaultValue={c.state_code} /></Field><button className="btn sm:col-span-2" disabled={busy}>Save customer</button></form>
-    <h3 className="mt-8 mb-2">Jobs</h3><ul className="divide-y divide-rule">{c.jobs.map(j => <li key={j.id} className="flex items-center justify-between gap-3 py-3"><div><p className="font-medium">{j.number} {j.title}</p><p className="text-sm text-quiet">{inr(j.total)} total, {inr(j.balance)} due</p></div>
-      {j.invoice ? <a className="btn" href={j.invoice} target="_blank" rel="noreferrer">{j.invoice_number}</a> : j.status === 'delivered' && <button className="btn" disabled={busy} onClick={() => run(() => api(`/jobs/${j.id}/invoice`, { json: {} }), 'Invoice made')}>Make invoice</button>}</li>)}</ul></>}</State></Dialog>
+    <h3 className="mt-8 mb-2">Jobs</h3>{!c.jobs.length && <p className="text-quiet">No jobs yet.</p>}<ul className="divide-y divide-rule">{c.jobs.map(j => { const owes = Number(j.balance) > 0 && j.status !== 'cancelled'; return <li key={j.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3"><div className="min-w-0 flex-1 basis-48"><p className="font-medium">{j.number} {j.title}</p>
+      <p className="text-sm text-quiet">{stageName(j.status)}. {inr(j.total)} total{owes && <>, <span className="font-semibold text-stop">{inr(j.balance)} due</span></>}</p></div>
+      <div className="flex flex-wrap gap-2">{j.invoice && <a className="btn btn-plain px-2" href={j.invoice} target="_blank" rel="noreferrer">Bill</a>}<button className="btn" aria-label={`${owes && j.status === 'delivered' ? 'Receive payment for' : 'Open'} ${j.number}`} onClick={() => setJob(j.id)}>{owes && j.status === 'delivered' ? 'Receive payment' : 'Open'}</button></div></li> })}</ul></>}</State></Dialog>
+    {job && <JobDrawer id={job} onClose={() => setJob('')} onDeliver={setDelivering} />}
+    {delivering && <DeliverDialog job={delivering} onClose={() => setDelivering(null)} />}</>
 }
+
+const stageName = (s: string) => STAGES.find(x => x.id === s)?.label ?? { delivered: 'Delivered', cancelled: 'Cancelled' }[s] ?? s

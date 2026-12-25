@@ -10,12 +10,13 @@ from sqlalchemy.dialects.postgresql import insert
 
 from ..db import current_tenant_id, db, tenant_scope
 from ..errors import AppError
-from ..models import Tenant, WhatsAppMessage
+from ..models import Notification, Tenant, WhatsAppMessage, WhatsAppSession
 from ..services import intake
 from ..services import whatsapp as wa
 from ..services.jobs import capture_link
 from ..services.nlp import normalize_phone
 from ..services.security import cfg, decrypt, valid_hmac
+from ..services.tasks import enqueue, gave_up, handler
 from .common import limiter, ok
 
 bp = Blueprint("webhooks", __name__)
@@ -36,7 +37,16 @@ def _payload() -> dict:
         raise AppError("Bad payload")
     if not isinstance(data, dict):
         raise AppError("Bad payload")
-    return data
+    return _no_nulls(data)
+
+
+def _no_nulls(value):
+    """Postgres cannot store the null character, and no real message needs it."""
+    if isinstance(value, str):
+        return value.replace("\0", "")
+    if isinstance(value, dict):
+        return {k: _no_nulls(v) for k, v in value.items()}
+    return [_no_nulls(v) for v in value] if isinstance(value, list) else value
 
 
 @bp.get("/webhooks/whatsapp/<slug>")
@@ -49,10 +59,42 @@ def verify(slug):
     return Response(request.args.get("hub.challenge", ""), mimetype="text/plain")
 
 
-def ingest(phone: str, text: str, name: str, message_id: str, button_id: str = "", kind: str = "text",
-           media: dict | None = None) -> bool:
-    """Log and handle one message inside tenant scope. False when it was seen before."""
+def _chat_of(user_id: str) -> WhatsAppSession | None:
+    return db.scalar(select(WhatsAppSession).where(WhatsAppSession.provider_user_id == user_id).with_for_update())
+
+
+def _address(phone: str, user_id: str) -> str | None:
+    """Where this chat lives. Customers with a WhatsApp username may arrive with Meta's user ID and no number."""
     e164 = normalize_phone(phone)
+    user_id = user_id if wa.USER_ID.fullmatch(user_id) else phone if wa.USER_ID.fullmatch(phone) else ""
+    if not user_id:
+        return e164
+    known = _chat_of(user_id)
+    if e164 is None:
+        return known.customer_phone if known else user_id
+    if known and known.customer_phone != e164 and not wa.is_phone(known.customer_phone):
+        _join(known, e164)  # the hidden customer now shows the number: keep one chat
+    return e164
+
+
+def _join(hidden: WhatsAppSession, e164: str) -> None:
+    for m in db.scalars(select(WhatsAppMessage).where(WhatsAppMessage.customer_phone == hidden.customer_phone)):
+        m.customer_phone = e164
+    same = db.scalar(select(WhatsAppSession).where(WhatsAppSession.customer_phone == e164).with_for_update())
+    if same is None:
+        hidden.customer_phone = e164
+    else:
+        if hidden.last_message_at > same.last_message_at:  # carry on where the customer is now
+            same.current_state, same.collected_data_json = hidden.current_state, hidden.collected_data_json
+        same.needs_reply = same.needs_reply or hidden.needs_reply
+        db.delete(hidden)
+    db.flush()
+
+
+def ingest(phone: str, text: str, name: str, message_id: str, button_id: str = "", kind: str = "text",
+           media: dict | None = None, user_id: str = "") -> bool:
+    """Log and handle one message inside tenant scope. False when it was seen before."""
+    e164 = _address(phone, user_id)
     if not e164:
         return False
     new_id = db.scalar(insert(WhatsAppMessage).values(
@@ -63,7 +105,8 @@ def ingest(phone: str, text: str, name: str, message_id: str, button_id: str = "
         return False
     if media:
         wa.fetch_later(db.get_one(WhatsAppMessage, new_id))
-    intake.handle_message(e164, text, name=name, button_id=button_id, media=kind if media else "")
+    session = intake.handle_message(e164, text, name=name, button_id=button_id, media=kind if media else "")
+    session.provider_user_id = (user_id or ("" if wa.is_phone(e164) else e164)) or session.provider_user_id
     db.commit()
     return True
 
@@ -78,6 +121,10 @@ def _read(msg: dict) -> tuple[str, str, dict | None]:
         return str(r.get("title", "")), str(r.get("id", "")), None
     if kind == "button":
         return str(msg["button"].get("text", "")), str(msg["button"].get("payload", "")), None
+    if kind == "contacts":
+        people = [c for c in msg.get("contacts") or [] if isinstance(c, dict)]
+        return "Contact: " + ", ".join(f"{(c.get('name') or {}).get('formatted_name', '')} {p.get('phone') or p.get('wa_id') or ''}".strip()
+                                       for c in people for p in c.get("phones") or [])[:4000], "", None
     media = msg.get(kind) if isinstance(msg.get(kind), dict) else {}
     if kind in wa.MEDIA_NAMES and media.get("id"):
         return str(media.get("caption") or "")[:4000], "", {
@@ -98,17 +145,57 @@ def whatsapp(slug):
                 value = change.get("value", {})
                 if value.get("metadata", {}).get("phone_number_id") != t.whatsapp_phone_number_id:
                     continue
-                names = {c.get("wa_id"): c.get("profile", {}).get("name", "") for c in value.get("contacts", [])}
                 for status in value.get("statuses", []):
-                    wa.record_status(status)
-                    db.commit()
+                    try:
+                        wa.record_status(status)
+                        db.commit()
+                    except Exception:
+                        db.rollback()
+                        log.exception("A delivery report could not be read")
                 for msg in value.get("messages", []):
-                    if msg.get("type") == "reaction":  # a thumbs-up needs no answer
-                        continue
-                    text, button, media = _read(msg)
-                    ingest(msg["from"], text, names.get(msg["from"], ""), msg["id"], button,
-                           msg["type"] if media else "text", media)
+                    _one(msg, value.get("contacts", []))
     return ok()
+
+
+def _name(msg: dict, contacts: list) -> str:
+    ids = {msg.get("from"), msg.get("from_user_id")} - {None, ""}
+    return next((str((c.get("profile") or {}).get("name") or "") for c in contacts
+                 if isinstance(c, dict) and ids & {c.get("wa_id"), c.get("user_id")}), "")
+
+
+def _one(msg: dict, contacts: list) -> None:
+    """One bad message must not block the others in the same delivery, or make Meta resend them for days."""
+    name = _name(msg, contacts)
+    try:
+        _handle(msg, name)
+    except Exception:
+        db.rollback()
+        log.exception("An inbound message failed. It will be tried again.")
+        enqueue("inbound_message", {"message": msg, "name": name})
+        db.commit()
+
+
+@handler("inbound_message")
+def _again(payload: dict) -> None:
+    _handle(payload["message"], payload["name"])
+
+
+@gave_up("inbound_message")
+def _unread(payload: dict, error: str) -> None:
+    msg = payload["message"] if isinstance(payload["message"], dict) else {}
+    number = normalize_phone(str(msg.get("from") or ""))
+    body = msg["text"].get("body", "") if isinstance(msg.get("text"), dict) else ""
+    db.add(Notification(kind="handover", title="A WhatsApp message could not be read",
+                        body=f"{payload['name'] or 'A customer'} ({number or 'number hidden'}): {str(body)[:300]}\n"
+                             "It is not in the inbox. Check WhatsApp and reply from there."))
+
+
+def _handle(msg: dict, name: str) -> None:
+    if msg.get("type") == "reaction":  # a thumbs-up needs no answer
+        return
+    text, button, media = _read(msg)
+    ingest(str(msg.get("from") or ""), text, name, msg["id"], button, msg["type"] if media else "text", media,
+           str(msg.get("from_user_id") or ""))
 
 
 @bp.post("/webhooks/razorpay/<slug>")

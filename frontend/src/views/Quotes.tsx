@@ -10,35 +10,45 @@ export default function Quotes() {
     <div className="grid items-start gap-4 xl:grid-cols-[3fr_2fr]"><Inbox /><Calculator /></div><QuoteList /></div>
 }
 
-type Session = { phone: string; name: string; state: string; last_at: string }
+type Session = { phone: string; name: string; state: string; last_at: string; needs_reply: boolean; hidden_number: boolean; contact_phone: string
+  quote: { id: string; number: string; total: string; status: string; lines: string[] } | null }
 type Msg = { id: string; direction: string; body: string; at: string; status: string; error: string; saving: boolean; document: string; filename: string; buttons: { id: string; title: string }[] }
-const stateLabel = (s: string) => s === 'human' ? 'Needs you' : s === 'quoted' ? 'Quoted' : s === 'ordered' ? 'Ordered' : 'Bot is asking'
+const stateLabel = (s: Session) => s.needs_reply ? 'Needs you' : { human: 'With staff', quoted: 'Price sent', ordered: 'Ordered' }[s.state] ?? 'Bot is asking'
+/** Some customers use a WhatsApp username, so there is no number to show. */
+const nameOf = (s: Session) => s.name || (s.hidden_number ? 'Number hidden' : tel(s.phone))
+const numberOf = (s: Session) => !s.hidden_number ? tel(s.phone) : s.contact_phone ? tel(s.contact_phone) : 'Number hidden'
 
 function Inbox() {
-  const me = useMe(), { run, busy } = useAction()
+  const me = useMe(), { run, busy } = useAction(), staff = me.user.role !== 'machine_operator'
   const list = useQuery({ queryKey: ['inbox'], queryFn: () => api<Session[]>('/inbox'), refetchInterval: 5000 })
   const [phone, setPhone] = useState('')
   const thread = useQuery({ queryKey: ['thread', phone], queryFn: () => api<Msg[]>(`/inbox/${encodeURIComponent(phone)}`), enabled: !!phone, refetchInterval: 4000 })
+  const chat = list.data?.find(s => s.phone === phone), at = `/inbox/${encodeURIComponent(phone)}`
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => { const el = end.current; if (el) el.scrollTop = el.scrollHeight }, [thread.data?.length, phone])
-  const simulate = async (d: Record<string, string>) => { if (await run(() => api('/sandbox/whatsapp', { json: d })) === undefined) return; const digits = d.phone.replace(/\D/g, ''); setPhone(digits.length === 10 ? '+91' + digits : '+' + digits) }
+  useEffect(() => { const el = end.current; if (el) el.scrollTop = el.scrollHeight }, [thread.data?.length, phone, chat?.needs_reply, chat?.quote?.status])
+  const simulate = async (d: Record<string, string>) => { if (await run(() => api('/sandbox/whatsapp', { json: d })) === undefined) return; if (/^[A-Z]{2}\./.test(d.phone)) return setPhone(d.phone); const digits = d.phone.replace(/\D/g, ''); setPhone(digits.length === 10 ? '+91' + digits : '+' + digits) }
   const buttonsOf = thread.data?.filter(m => m.direction === 'out').at(-1)?.buttons ?? []
   return <section className="overflow-hidden rounded-lg border border-rule bg-surface" aria-label="WhatsApp inbox">
     <div className="grid md:h-[34rem] md:grid-cols-[15rem_1fr]">
       <div className={`flex min-h-0 min-w-0 flex-col border-rule md:border-r ${phone ? 'max-md:hidden' : ''}`}><h2 className="px-4 pt-4 pb-2">WhatsApp</h2>
         <ul className="grid grid-cols-[minmax(0,1fr)] content-start gap-0.5 overflow-y-auto p-2">{!list.data?.length && <li><Empty icon={MessageSquare}>New customer messages show up here.</Empty></li>}
           {list.data?.map(s => <li key={s.phone}><button onClick={() => setPhone(s.phone)} aria-pressed={phone === s.phone} className={`flex w-full items-center gap-3 rounded-md p-2 text-left transition-colors ${phone === s.phone ? 'bg-fill' : 'hover:bg-fill'}`}>
-            <Avatar name={s.name} /><span className="min-w-0"><span className="block truncate font-semibold">{s.name || tel(s.phone)}</span>
-            <span className={`text-sm ${s.state === 'human' ? 'pill bg-stop-fill text-white' : 'text-quiet'}`}>{stateLabel(s.state)}</span></span></button></li>)}</ul></div>
+            <Avatar name={s.name} /><span className="min-w-0"><span className="block truncate font-semibold">{nameOf(s)}</span>
+            <span className={`text-sm ${s.needs_reply ? 'pill bg-stop-fill text-white' : 'text-quiet'}`}>{stateLabel(s)}</span></span></button></li>)}</ul></div>
       <div className={`flex min-h-72 min-w-0 flex-col md:min-h-0 ${phone ? '' : 'max-md:hidden'}`}>{!phone ? <div className="m-auto"><Empty icon={MessageSquare}>Choose a conversation to read it and reply.</Empty></div> : <>
-        <p className="flex min-h-13 items-center border-b border-rule px-4 font-bold max-md:pl-1"><button className="btn btn-icon md:hidden" aria-label="Back to conversations" onClick={() => setPhone('')}><ChevronLeft size={22} /></button>{list.data?.find(s => s.phone === phone)?.name || tel(phone)}</p>
+        <div className="flex min-h-13 items-center gap-x-1 border-b border-rule px-4 py-1 max-md:pl-1"><button className="btn btn-icon md:hidden" aria-label="Back to conversations" onClick={() => setPhone('')}><ChevronLeft size={22} /></button><p className="min-w-0 flex-1 leading-tight font-bold break-words">{chat ? nameOf(chat) : tel(phone)}{chat?.name && <span className="block text-sm font-normal text-quiet">{numberOf(chat)}</span>}</p>
+          {staff && chat?.needs_reply && <button className="btn px-3" disabled={busy} onClick={() => run(() => api(`${at}/answered`, { json: {} }), 'Marked as answered')}>Answered</button>}
+          {staff && chat && ['human', 'quoted', 'ordered'].includes(chat.state) && <button className="btn btn-plain px-2" disabled={busy} onClick={() => run(() => api(`${at}/bot`, { json: {} }), 'The bot will answer the next message')}>Back to bot</button>}</div>
         <div ref={end} tabIndex={0} role="log" aria-label="Messages" className="flex flex-1 flex-col gap-2 overflow-y-auto p-4 max-md:max-h-[55dvh]">{thread.data?.map(m => { const mine = m.direction !== 'in'; return <div key={m.id} className={`max-w-[85%] rounded-lg px-3.5 py-2 break-words whitespace-pre-line ${mine ? 'self-end bg-accent-fill text-white' : 'self-start bg-fill'}`}>
           {m.body}{m.document && <Attachment m={m} />}{m.saving && <p className="mt-1 text-sm">Saving this file…</p>}
           {m.buttons.length > 0 && <p className="mt-1 text-sm">Buttons: {m.buttons.map(b => b.title).join(', ')}</p>}<span className={`mt-0.5 block text-xs ${mine ? '' : 'text-quiet'}`}>{when(m.at)}{{ queued: ', sending', delivered: ', delivered', read: ', read' }[m.status]}</span>
           {m.error && <p role="alert" className="mt-1.5 rounded-md bg-stop-tint px-2.5 py-1.5 text-sm text-stop">{mine ? 'Not delivered: ' : 'Problem: '}{m.error}.
             {m.status === 'failed' && <button className="ml-1 font-semibold underline" disabled={busy} onClick={() => run(() => api(`/inbox/messages/${m.id}/retry`, { json: {} }), 'Sending again')}>Try again</button>}</p>}</div> })}</div>
-        <form className="flex gap-2 border-t border-rule p-3" onSubmit={e => { e.preventDefault(); const f = e.currentTarget; run(() => api(`/inbox/${encodeURIComponent(phone)}/reply`, { json: formObject(f) })).then(r => { if (r !== undefined) f.reset() }) }}>
-          <input name="text" className="field" aria-label="Reply as staff" placeholder="Reply as staff" required /><button className="btn btn-main size-11 shrink-0 p-0" aria-label="Send" disabled={busy}><ArrowUp size={20} /></button></form></>}</div>
+        {staff && chat?.quote?.status === 'draft' && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule bg-accent-tint p-3"><div className="min-w-0 flex-1 basis-48"><p><span className="text-xl font-bold tabular-nums">{inr(chat.quote.total)}</span> <span className="text-sm">not sent yet</span></p>
+          {chat.quote.lines.map(l => <p key={l} className="text-sm">{l}</p>)}</div>
+          <button className="btn btn-main" disabled={busy} onClick={() => run(() => api(`/quotes/${chat.quote!.id}/send`, { json: {} }), 'Price sent')}>Send this price</button></div>}
+        {staff && <form className="flex gap-2 border-t border-rule p-3" onSubmit={e => { e.preventDefault(); const f = e.currentTarget; run(() => api(`${at}/reply`, { json: formObject(f) })).then(r => { if (r !== undefined) f.reset() }) }}>
+          <input name="text" className="field" aria-label="Reply as staff" placeholder="Reply as staff" required /><button className="btn btn-main size-11 shrink-0 p-0" aria-label="Send" disabled={busy}><ArrowUp size={20} /></button></form>}</>}</div>
     </div>
     {me.sandbox && <details className="border-t border-rule"><summary className="min-h-11 px-4 py-3 text-sm font-medium text-quiet">Test tools</summary>
       <form className="grid gap-2 px-4 pb-4 sm:grid-cols-[9rem_9rem_1fr_auto]" onSubmit={e => { e.preventDefault(); const f = e.currentTarget; simulate(formObject(f)); (f.elements.namedItem('text') as HTMLInputElement).value = '' }}>
@@ -77,7 +87,7 @@ function Calculator() {
     {sizes.length > 0 && <Field label="Size"><Select value={spec.size ?? sizes[0]} options={opt(sizes)} onChange={set('size')} /></Field>}
     {thick.length > 0 && <div className="grid grid-cols-3 gap-2"><Field label="Thickness"><Select value={spec.thickness ?? thick[0]} options={opt(thick)} onChange={set('thickness')} /></Field>{n('sheets', 'Sheets')}{n('minutes', 'Laser min')}</div>}
     {thick.length > 0 && !spec.minutes && <p className="text-sm text-quiet">Enter the laser minutes to see the price.</p>}
-    {item && item.pricing_type !== 'custom_quote' && <Field label="Quantity"><input className="field" type="number" min={1} value={spec.quantity} onChange={set('quantity')} /></Field>}
+    {item && item.pricing_type !== 'custom_quote' && <Field label={item.pack_size > 1 ? `Packs of ${item.pack_size}` : 'Quantity'}><input className="field" type="number" min={1} value={spec.quantity} onChange={set('quantity')} /></Field>}
     {item?.addons.map(a => <label key={a.name} className="flex min-h-11 items-center gap-3 first-letter:uppercase"><input type="checkbox" className="switch" checked={spec.addons.includes(a.name)} onChange={e => setSpec({ ...spec, addons: e.target.checked ? [...spec.addons, a.name] : spec.addons.filter((x: string) => x !== a.name) })} />
       {a.name.replace(/_/g, ' ')}, {inr(a.rate)} per {a.per}</label>)}
     {ready && price.error && <p role="alert" className="text-stop">{price.error.message}</p>}

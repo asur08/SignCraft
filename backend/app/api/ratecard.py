@@ -17,7 +17,8 @@ def item_json(i):
     return {"id": str(i.id), "category": i.category, "name": i.name, "pricing_type": i.pricing_type,
             "base_rate": i.base_rate, "min_units": i.min_chargeable_units, "multiplier": i.material_multiplier,
             "setup_fee": i.setup_fee, "tiers": i.tier_json, "addons": i.addons_json, "gst_percent": i.gst_percent,
-            "hsn_code": i.hsn_code, "is_active": i.is_active}
+            "hsn_code": i.hsn_code, "is_active": i.is_active,
+            "instant_price": i.instant_price, "pack_size": i.pack_size}
 
 
 def _tiers(kind: str, raw) -> dict:
@@ -76,6 +77,8 @@ def _apply(item: RateCardItem, d: dict) -> None:
     item.setup_fee = pricing.num(d.get("setup_fee") or 0, "Setup fee")
     item.tier_json = _tiers(item.pricing_type, d.get("tiers") or {})
     item.addons_json = _addons(d.get("addons") or [])
+    item.instant_price = bool(d.get("instant_price")) and item.pricing_type in ("per_sqft", "tiered_unit")
+    item.pack_size = pricing.quantity(d.get("pack_size") or 1)
     item.is_active = bool(d.get("is_active", True))
 
 

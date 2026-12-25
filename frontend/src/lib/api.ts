@@ -27,6 +27,10 @@ export const when = (iso?: string | null) =>
 /** +919847011005 reads as +91 98470 11005; other countries' numbers are left alone. */
 export const tel = (p: string) => p.replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2')
 
+/** One key per form. The server saves a form once, however many times a shaky connection sends it. */
+export const newKey = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
+export const localInput = (iso: string) => { const d = new Date(iso); return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) }
+
 export const CATEGORIES: Record<string, string> = {
   flex_signage: 'Flex and signage', trophies_mementos: 'Trophies and mementos', uv_gifts: 'UV gifts',
   laser_cutting: 'Laser cutting', print_stationery: 'Print and stationery',
@@ -48,15 +52,17 @@ export type Artwork = {
   id: string; version: number; status: 'pending' | 'approved' | 'changes_requested'; is_bulk: boolean; rows: number; proof_link: string
   proof_pdf: string; thumb: string; print_pdf: string; print_svg: string; approved_at: string | null; feedback: string; attachment: string
 }
-export type Payment = { id: string; amount: string; type: string; mode: string; status: string; link_id: string | null; link: string; paid_at: string | null }
+export type Payment = { id: string; amount: string; type: string; mode: string; status: string; link_id: string | null; link: string; paid_at: string | null
+  note: string; by: string; receipt: string; voided_at: string | null; voided_by: string; void_reason: string }
 export type Job = {
   id: string; number: string; title: string; category: string; machine: string | null; specs: string; quantity: number; status: string
   due_at: string | null; total: string; paid: string; balance: string; payment_status: string; on_credit: boolean
-  invoice_number: string | null; invoice: string; customer: Customer; artwork: Artwork | null; versions?: Artwork[]; payments?: Payment[]
+  invoice_number: string | null; invoice: string; invoiced_at: string | null; gst: string; hsn_code: string
+  changes?: { at: string; by: string; changes: { what: string; from: string; to: string; why?: string }[] }[]; customer: Customer; artwork: Artwork | null; versions?: Artwork[]; payments?: Payment[]
 }
 export type RateItem = {
   id: string; category: string; name: string; pricing_type: string; base_rate: string; min_units: string; multiplier: string; setup_fee: string
-  tiers: any; addons: { name: string; rate: string; per: string }[]; gst_percent: string; hsn_code: string; is_active: boolean
+  tiers: any; addons: { name: string; rate: string; per: string }[]; gst_percent: string; hsn_code: string; is_active: boolean; instant_price: boolean; pack_size: number
 }
 export type Me = {
   user: { name: string; role: string; email: string }

@@ -71,8 +71,9 @@ def test_delivery_gate_then_invoice_and_delayed_review(mcs, new_job):
 def test_credit_delivery_keeps_balance_then_finalizes(mcs, new_job):
     j = new_job(phone="9895000004")
     j = mcs.post(f"/jobs/{j['id']}/move", {"status": "delivered", "settlement": {"mode": "credit"}})
-    assert j["on_credit"] and j["balance"] == "5500.00" and j["invoice_number"] is None
-    number = mcs.post(f"/jobs/{j['id']}/invoice")["invoice_number"]
+    assert j["on_credit"] and j["balance"] == "5500.00"
+    number = j["invoice_number"]  # the goods left, so the customer gets a bill today
+    assert number and mcs.post(f"/jobs/{j['id']}/invoice")["invoice_number"] == number
     owed = next(c for c in mcs.get("/customers") if c["phone"] == "+919895000004")
     assert owed["outstanding"] == "5500.00"
     j = mcs.post(f"/jobs/{j['id']}/payments", {"amount": 5500, "mode": "bank_transfer"}, 201)

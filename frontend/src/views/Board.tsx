@@ -24,6 +24,7 @@ const collide: CollisionDetection = args => {
 export default function Board() {
   const q = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/jobs'), refetchInterval: 10000 })
   const [params, setParams] = useSearchParams()
+  const owed = useQuery({ queryKey: ['jobs', 'owed'], queryFn: () => api<Job[]>('/jobs?owed=1'), enabled: params.get('only') === 'unpaid' })
   const [adding, setAdding] = useState(false), [sharing, setSharing] = useState(false), [dragging, setDragging] = useState<Job | null>(null), [delivering, setDelivering] = useState<Job | null>(null)
   const toast = useToast(), qc = useQueryClient()
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -59,6 +60,7 @@ export default function Board() {
       <button className="btn btn-main" onClick={() => setAdding(true)}><Plus size={18} />New job</button>
     </header>
     <EnquiryStrip />
+    {only === 'unpaid' && <Owed jobs={(owed.data ?? []).filter(j => !machine || j.machine === machine)} onOpen={id => set('job', id)} />}
     <State q={q}>
       <DndContext sensors={sensors} collisionDetection={collide} onDragStart={e => setDragging(e.active.data.current?.job)} onDragCancel={() => setDragging(null)} onDragEnd={drop}>
         <nav aria-label="Jump to a stage" className="sticky top-0 z-10 -mx-4 mb-1 grid grid-cols-5 gap-1 bg-bench px-4 py-2 md:hidden">{STAGES.map(s => <button key={s.id} data-stage={s.id} aria-label={`${s.label}, ${jobs.filter(j => j.status === s.id).length} jobs`}
@@ -76,6 +78,15 @@ export default function Board() {
     {sharing && <ShareOrderForm onClose={() => setSharing(false)} />}
     {delivering && <DeliverDialog job={delivering} onClose={() => setDelivering(null)} />}
   </div>
+}
+
+/** Goods are out and money is not in. These jobs have left the board, so they would be forgotten here. */
+function Owed({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) => void }) {
+  if (!jobs.length) return null
+  return <section className="panel mb-4" aria-label="Delivered, payment due"><h2 className="mb-1">Delivered, payment due</h2>
+    <ul className="divide-y divide-rule">{jobs.map(j => <li key={j.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+      <p className="min-w-0 flex-1 basis-56"><span className="font-semibold">{j.title}</span><span className="block text-sm text-quiet">{j.number}, {j.customer.company_name || j.customer.name}</span></p>
+      <span className="text-lg font-bold text-stop tabular-nums">{inr(j.balance)}</span><button className="btn" aria-label={`Receive payment for ${j.number}`} onClick={() => onOpen(j.id)}>Receive payment</button></li>)}</ul></section>
 }
 
 function Column({ stage, jobs, onOpen }: { stage: typeof STAGES[number]; jobs: Job[]; onOpen: (id: string) => void }) {

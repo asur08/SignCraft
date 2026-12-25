@@ -1,14 +1,13 @@
 import { useRef, useState } from 'react'
 import { Mic, Wand2 } from 'lucide-react'
-import { api, CATEGORIES, GST_RATES, MACHINES, MODES } from '../lib/api'
+import { api, CATEGORIES, GST_RATES, localInput, MACHINES, MODES, newKey } from '../lib/api'
 import { Dialog, Field, formObject, Select, useAction, useToast } from './ui'
 import { useMe } from './Shell'
 
 const BLANK = { customer_name: '', phone: '', title: '', category: '', quantity: '1', specifications: '', total_amount: '', advance_paid: '', payment_mode: '', due_at: '' }
-const localInput = (iso: string) => { const d = new Date(iso); return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) }
 
 export default function NewJob({ onClose }: { onClose: () => void }) {
-  const [v, setV] = useState(BLANK), [paste, setPaste] = useState(''), [listening, setListening] = useState(false)
+  const [v, setV] = useState(BLANK), [paste, setPaste] = useState(''), [listening, setListening] = useState(false), [key] = useState(newKey)
   const { run, busy } = useAction(), toast = useToast(), rec = useRef<any>(null), gst = useMe().tenant.charges_gst
   const on = (k: keyof typeof BLANK) => ({ name: k, value: v[k], onChange: (e: any) => setV({ ...v, [k]: e.target.value }) })
   const fill = async () => {
@@ -32,7 +31,7 @@ export default function NewJob({ onClose }: { onClose: () => void }) {
   const save = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const d = formObject(e.currentTarget)
-    const job = await run(() => api('/jobs', { json: { ...d, due_at: d.due_at ? new Date(d.due_at).toISOString() : null } }), 'Job card created')
+    const job = await run(() => api('/jobs', { json: { ...d, request_key: key, due_at: d.due_at ? new Date(d.due_at).toISOString() : null } }), 'Job card created')
     if (job) onClose()
   }
   return <Dialog title="New job" onClose={onClose}>

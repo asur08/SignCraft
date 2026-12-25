@@ -1,6 +1,6 @@
 """Branded estimate and GST invoice PDFs."""
 import io
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from html import escape
 from zoneinfo import ZoneInfo
@@ -47,9 +47,9 @@ def _render(body: str) -> bytes:
     return out.getvalue()
 
 
-def _header(tenant, title: str, number: str, customer, place: str = "") -> str:
+def _header(tenant, title: str, number: str, customer, place: str = "", at: datetime | None = None) -> str:
     e = escape
-    today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y")
+    today = (at or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y")
     gst = f"<br>GSTIN {e(tenant.gstin)}" if tenant.gstin else ""
     cust_gst = f"<br>GSTIN {e(customer.gstin)}" if customer.gstin else ""
     company = f"<br>{e(customer.company_name)}" if customer.company_name else ""
@@ -135,7 +135,7 @@ def invoice_pdf(tenant, customer, job, lines: list[dict]) -> bytes:
         money_cells = (f'<td class="r">{_pct(l["percent"])}</td><td class="r">{inr(l["taxable"])}</td>' if with_gst
                        else f'<td class="r">{inr(l["taxable"] + l["gst"])}</td>')
         rows += f'<tr><td><b>{e(l["name"])}</b>{detail}</td>{hsn}<td class="r">{l["quantity"]}</td>{money_cells}</tr>'
-    body = _header(tenant, tax.document_title(tenant), job.invoice_number, customer, place)
+    body = _header(tenant, tax.document_title(tenant), job.invoice_number, customer, place, job.invoiced_at)
     body += f"<h2>Items</h2><table><tr>{head}</tr>{rows}</table>"
     taxable = sum((l["taxable"] for l in lines), Decimal(0))
     totals = ([("Taxable value", taxable), *tax_rows_by_rate(tenant, customer, lines)] if with_gst else [])
@@ -145,3 +145,16 @@ def invoice_pdf(tenant, customer, job, lines: list[dict]) -> bytes:
     elif tenant.gstin:
         body += f'<p class="m">{tax.COMPOSITION_NOTE}</p>'
     return _render(body + f'<p class="m">Job {e(job.job_number)}. Thank you for your business.</p>')
+
+
+MODE_WORDS = {"upi_link": "UPI", "upi_qr": "UPI", "cash": "Cash", "card": "Card", "bank_transfer": "Bank transfer"}
+
+
+def receipt_pdf(tenant, customer, job, payment, number: str) -> bytes:
+    """Proof of money received after the bill was made."""
+    body = _header(tenant, "Receipt", number, customer, at=payment.paid_at)
+    body += (f"<h2>Payment received</h2><p>{MODE_WORDS[payment.payment_mode]} payment for bill "
+             f"{escape(job.invoice_number)}, job {escape(job.job_number)}: {escape(job.title)}</p>")
+    body += _totals([("Received", payment.amount), ("Bill total", job.total_amount), ("Paid so far", job.amount_paid),
+                     ("Balance", job.balance_due)])
+    return _render(body + '<p class="m">Thank you.</p>')

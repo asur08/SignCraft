@@ -1,10 +1,12 @@
+import uuid
+
 from flask import Blueprint
 from sqlalchemy import func, select
 
 from ..db import db
 from ..engines import pricing
 from ..errors import AppError
-from ..models import Customer, Quote, RateCardItem, WhatsAppMessage, WhatsAppSession
+from ..models import Customer, Quote, RateCardItem, WhatsAppMessage, WhatsAppSession, utcnow
 from ..services import documents, intake, nlp, whatsapp
 from ..services import gst as tax
 from ..services import jobs as svc
@@ -42,17 +44,9 @@ def create():
                                           text(d, "phone", 30, "Enter a WhatsApp number."))
     quote = intake.make_quote(customer, lines, "counter")
     if d.get("send"):
-        _send(quote, customer)
+        intake.send_estimate(quote, customer)
     db.commit()
     return ok(quote_json(quote, customer), 201)
-
-
-def _send(quote, customer):
-    quote.status = "sent"
-    whatsapp.send(customer.phone_whatsapp, f"Hi {customer.name}, your estimate {quote.quote_number} is "
-                  f"{documents.inr(quote.total_amount)}{documents.gst_words(quote)}.", document=quote.pdf_url,
-                  filename=f"{quote.quote_number}.pdf", template="estimate_ready",
-                  params=[customer.name, quote.quote_number, documents.inr(quote.total_amount)])
 
 
 @bp.post("/quotes/<quote_id>/send")
@@ -63,7 +57,7 @@ def send(quote_id):
     if quote.status != "draft":
         raise AppError("Only a draft estimate can be sent.", 409, "NOT_DRAFT")
     customer = svc.find(Customer, quote.customer_id, "Customer")
-    _send(quote, customer)
+    intake.send_estimate(quote, customer)
     db.commit()
     return ok(quote_json(quote, customer))
 
@@ -90,9 +84,48 @@ def convert(quote_id):
 
 @bp.get("/inbox")
 def inbox():
-    sessions = db.scalars(select(WhatsAppSession).order_by(WhatsAppSession.last_message_at.desc()).limit(100))
-    return ok([{"phone": s.customer_phone, "name": s.customer_name, "state": s.current_state,
-                "last_at": iso(s.last_message_at)} for s in sessions])
+    """Chats that wait for a person come first."""
+    sessions = list(db.scalars(select(WhatsAppSession).order_by(
+        WhatsAppSession.needs_reply.desc(), WhatsAppSession.last_message_at.desc()).limit(100)))
+    ids = {uuid.UUID(q) for s in sessions if (q := s.collected_data_json.get("quote_id"))}
+    quotes = {str(q.id): q for q in db.scalars(select(Quote).where(Quote.id.in_(ids)))}
+    return ok([_chat_json(s, quotes.get(s.collected_data_json.get("quote_id"))) for s in sessions])
+
+
+def _chat_json(s, quote):
+    return {"phone": s.customer_phone, "name": s.customer_name, "state": s.current_state, "last_at": iso(s.last_message_at),
+            "needs_reply": s.needs_reply, "hidden_number": not whatsapp.is_phone(s.customer_phone), "contact_phone": s.contact_phone,
+            "quote": {"id": str(quote.id), "number": quote.quote_number, "total": quote.total_amount, "status": quote.status,
+                      "lines": [f"{l['name']}, {l['detail']}" for l in quote.line_items_json]} if quote else None}
+
+
+def _chat(phone: str) -> WhatsAppSession:
+    session = db.scalar(select(WhatsAppSession).where(
+        WhatsAppSession.customer_phone.in_([phone, nlp.normalize_phone(phone) or phone])).with_for_update())
+    if session is None:
+        raise AppError("Conversation not found", 404, "NOT_FOUND")
+    return session
+
+
+@bp.post("/inbox/<phone>/answered")
+@roles("counter_staff", "designer")
+def answered(phone):
+    """Staff dealt with it another way, such as a call."""
+    session = _chat(phone)
+    session.needs_reply, session.last_staff_at = False, utcnow()
+    db.commit()
+    return ok()
+
+
+@bp.post("/inbox/<phone>/bot")
+@roles("counter_staff", "designer")
+def give_to_bot(phone):
+    """The bot answers the customer's next message, starting a new enquiry."""
+    session = _chat(phone)
+    session.current_state, session.collected_data_json, session.needs_reply = "menu", {}, False
+    session.last_staff_at = utcnow()
+    db.commit()
+    return ok()
 
 
 @bp.get("/inbox/<phone>")
@@ -110,12 +143,10 @@ def thread(phone):
 @bp.post("/inbox/<phone>/reply")
 @roles("counter_staff", "designer")
 def reply(phone):
-    e164 = nlp.normalize_phone(phone)
-    session = db.scalar(select(WhatsAppSession).where(WhatsAppSession.customer_phone == e164))
-    if session is None:
-        raise AppError("Conversation not found", 404, "NOT_FOUND")
+    session = _chat(phone)
     session.current_state = "human"  # a staff reply takes the chat from the bot
-    whatsapp.send(e164, text(body(), "text", 4000, "Type a message."))
+    session.needs_reply, session.last_staff_at = False, utcnow()
+    whatsapp.send(session.customer_phone, text(body(), "text", 4000, "Type a message."))
     db.commit()
     return ok()
 
@@ -130,5 +161,5 @@ def retry(message_id):
 
 @bp.get("/stats")
 def stats():
-    unread = db.scalar(select(func.count(WhatsAppSession.id)).where(WhatsAppSession.current_state == "human"))
+    unread = db.scalar(select(func.count(WhatsAppSession.id)).where(WhatsAppSession.needs_reply.is_(True)))
     return ok({"needs_human": unread})
